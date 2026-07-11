@@ -1,0 +1,54 @@
+# Controller state
+.superpowers/sdd/
+
+# Node and TypeScript output
+node_modules/
+dist/
+out/
+build/
+coverage/
+*.tsbuildinfo
+
+# Native bundles
+*.node
+*.dylib
+*.so
+*.dll
+*.exe
+*.app/
+*.dmg
+*.pkg
+
+# Foundry output
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+
+# Local peer storage
+.matchseal/
+matchseal-data/
+data/peers/
+**/corestore/
+**/hypercore/
+**/hyperbee/
+
+# Local model caches
+.qvac/
+.cache/
+models/
+
+# Environment and recordings
+.env*
+!.env.example
+recordings/
+*.webm
+*.mov
+
+# Wallet material
+.wallet/
+wallets/
+keystore/
+*.pem
+*.key
+*.seed
+*.mnemonic
