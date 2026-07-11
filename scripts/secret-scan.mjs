@@ -9,7 +9,7 @@ const knownFakeSecretValues = new Set(['MATCHSEAL_FAKE_SECRET_VALUE'])
 const envFile = /(?:^|\/)\.env(?:\.[^/]+)?$/
 const walletFile = /(?:^|\/)(?:id_rsa|keystore(?:\.[^/]+)?|wallet(?:\.[^/]+)?|[^/]+\.(?:pem|key|seed|mnemonic))$/i
 const sensitiveFilename = /(?:^|\/)[^/]*(?:private[_-]?key|secret[_-]?key|seed|mnemonic|api[_-]?key)[^/]*$/i
-const secretAssignment = /\b([a-z][a-z0-9_-]*(?:api[_-]?key|private[_-]?key|secret[_-]?key|invite[_-]?key|mnemonic|seed(?:[_-]?phrase)?|token))\s*[:=]\s*([^\r\n]+)/gi
+const secretAssignment = /\b((?:(?:api[_-]?key|private[_-]?key|secret[_-]?key|invite[_-]?key|mnemonic)|(?:[a-z][a-z0-9_-]*(?:api[_-]?key|private[_-]?key|secret[_-]?key|invite[_-]?key|mnemonic|seed(?:[_-]?phrase)?|token))))\s*[:=]\s*([^\r\n]+)/gi
 const seedPhraseAssignment = /\bseed phrase\s*[:=]\s*([^\r\n]+)/gi
 const privateKeyBlock = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i
 const walletMaterial = /\b(?:wallet|keystore)\s*[:=]\s*['"]?(?:0x)?[a-f0-9]{32,}/i

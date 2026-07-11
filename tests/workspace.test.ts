@@ -10,7 +10,17 @@ afterEach(async () => {
   await Promise.all(temporaryRepositories.splice(0).map((directory) => rm(directory, { force: true, recursive: true })))
 })
 
-async function runSecretScan(files: Record<string, string>) {
+type SecretScanResult = {
+  status: number | null
+  ok: boolean
+  findings: Array<{ file: string; kind: string }>
+}
+
+type SecretScanResultWithOutput = SecretScanResult & { output: string }
+
+async function runSecretScan(files: Record<string, string>): Promise<SecretScanResult>
+async function runSecretScan(files: Record<string, string>, includeOutput: true): Promise<SecretScanResultWithOutput>
+async function runSecretScan(files: Record<string, string>, includeOutput = false): Promise<SecretScanResult | SecretScanResultWithOutput> {
   const directory = await mkdtemp(join(tmpdir(), 'matchseal-secret-scan-'))
   temporaryRepositories.push(directory)
 
@@ -28,9 +38,15 @@ async function runSecretScan(files: Record<string, string>) {
     stdio: ['ignore', 'pipe', 'pipe']
   })
 
-  return {
+  const parsed = JSON.parse(result.stdout) as Omit<SecretScanResult, 'status'>
+
+  return includeOutput ? {
     status: result.status,
-    ...JSON.parse(result.stdout) as { ok: boolean; findings: Array<{ file: string; kind: string }> }
+    output: result.stdout,
+    ...parsed
+  } : {
+    status: result.status,
+    ...parsed
   }
 }
 
@@ -59,12 +75,12 @@ describe('workspace contract', () => {
     const anotherPrivateKeyName = ['ANOTHER', 'PRIVATE', 'KEY'].join('_')
     const mnemonicName = ['WALLET', 'MNEMONIC'].join('_')
     const inviteKeyName = ['MATCHSEAL', 'INVITE', 'KEY'].join('_')
-    const privateKey = `0x${'a'.repeat(64)}`
+    const keyMaterial = `0x${'a'.repeat(64)}`
     const almostFakeValue = ['MATCHSEAL_FAKE_SECRET_VALUE', 'actual-material'].join(' ')
     const content = [
       'MATCHSEAL_FAKE_SECRET_FIXTURE',
       `${apiKeyName}=live-qvac-key`,
-      `${privateKeyName}=${privateKey}`,
+      `${privateKeyName}=${keyMaterial}`,
       `${anotherPrivateKeyName}=${almostFakeValue}`,
       `${mnemonicName}=real seed phrase`,
       `${inviteKeyName}=live-invite-key`
@@ -81,6 +97,62 @@ describe('workspace contract', () => {
       'invite_key_assignment'
     ]))
     expect(result.findings.filter((finding) => finding.kind === 'private_key')).toHaveLength(2)
+  })
+
+  it('reports exact and prefixed sensitive assignment names without printing secret values', async () => {
+    const names = {
+      api: ['API', 'KEY'].join('_'),
+      privateName: ['PRIVATE', 'KEY'].join('_'),
+      mnemonicName: 'MNEMONIC',
+      invite: ['INVITE', 'KEY'].join('_'),
+      prefixedApi: ['QVAC', 'API', 'KEY'].join('_'),
+      prefixedPrivateName: ['MATCHSEAL', 'PRIVATE', 'KEY'].join('_'),
+      prefixedMnemonicName: ['WALLET', 'MNEMONIC'].join('_'),
+      prefixedInvite: ['MATCHSEAL', 'INVITE', 'KEY'].join('_')
+    }
+    const secrets = {
+      apiValue: 'exact-api-secret',
+      keyMaterial: `0x${'b'.repeat(64)}`,
+      phraseValue: 'exact mnemonic secret phrase',
+      inviteValue: 'exact-invite-secret',
+      prefixedApiValue: 'prefixed-api-secret',
+      prefixedKeyMaterial: `0x${'c'.repeat(64)}`,
+      prefixedPhraseValue: 'prefixed mnemonic secret phrase',
+      prefixedInviteValue: 'prefixed-invite-secret'
+    }
+    const content = [
+      names.api + '=' + secrets.apiValue,
+      names.privateName + '=' + secrets.keyMaterial,
+      names.mnemonicName + '=' + secrets.phraseValue,
+      names.invite + '=' + secrets.inviteValue,
+      names.prefixedApi + '=' + secrets.prefixedApiValue,
+      names.prefixedPrivateName + '=' + secrets.prefixedKeyMaterial,
+      names.prefixedMnemonicName + '=' + secrets.prefixedPhraseValue,
+      names.prefixedInvite + '=' + secrets.prefixedInviteValue
+    ].join('\n')
+
+    const result = await runSecretScan({ 'config.env.example': content }, true)
+
+    expect(result.status).toBe(1)
+    expect(result.ok).toBe(false)
+    expect(result.findings).toEqual(expect.arrayContaining([
+      { file: 'config.env.example', kind: 'api_key_assignment' },
+      { file: 'config.env.example', kind: 'private_key' },
+      { file: 'config.env.example', kind: 'seed_phrase' },
+      { file: 'config.env.example', kind: 'invite_key_assignment' }
+    ]))
+    expect(result.findings.filter((finding) => finding.kind === 'api_key_assignment')).toHaveLength(2)
+    expect(result.findings.filter((finding) => finding.kind === 'private_key')).toHaveLength(2)
+    expect(result.findings.filter((finding) => finding.kind === 'seed_phrase')).toHaveLength(2)
+    expect(result.findings.filter((finding) => finding.kind === 'invite_key_assignment')).toHaveLength(2)
+    expect(result.output).not.toContain(secrets.apiValue)
+    expect(result.output).not.toContain(secrets.keyMaterial)
+    expect(result.output).not.toContain(secrets.phraseValue)
+    expect(result.output).not.toContain(secrets.inviteValue)
+    expect(result.output).not.toContain(secrets.prefixedApiValue)
+    expect(result.output).not.toContain(secrets.prefixedKeyMaterial)
+    expect(result.output).not.toContain(secrets.prefixedPhraseValue)
+    expect(result.output).not.toContain(secrets.prefixedInviteValue)
   })
 
   it('allows only exact known fake secret values in documented fixture files', async () => {
