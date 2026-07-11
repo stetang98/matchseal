@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
-import { MatchEventSchema, type MatchEvent } from './events.js'
+import { createHash } from 'node:crypto'
+import { FixtureSchema, MatchEventSchema, type Fixture, type MatchEvent } from './events.js'
 
 function canonicalizeValue(value: unknown, ancestors: Set<object>): string {
   if (value === null) {
@@ -66,6 +67,15 @@ function canonicalizeValue(value: unknown, ancestors: Set<object>): string {
 
 export function canonicalBytes(value: unknown): Uint8Array {
   return Buffer.from(canonicalizeValue(value, new Set()), 'utf8')
+}
+
+export function computeFixtureConfigurationHash(fixture: Fixture): `0x${string}` {
+  const parsedFixture = FixtureSchema.parse(fixture)
+  const serializedFixture = {
+    ...parsedFixture,
+    refereeFeeUnits: parsedFixture.refereeFeeUnits.toString(10)
+  }
+  return `0x${createHash('sha256').update(canonicalBytes(serializedFixture)).digest('hex')}`
 }
 
 function compareAscii(left: string, right: string): number {

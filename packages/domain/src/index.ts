@@ -1,4 +1,4 @@
-export { canonicalBytes, canonicalizeEvents } from './canonical.js'
+export { canonicalBytes, canonicalizeEvents, computeFixtureConfigurationHash } from './canonical.js'
 export {
   FixtureSchema,
   MatchEventSchema,
@@ -21,6 +21,7 @@ export {
   deriveSettlementReadiness,
   emptyFixtureState,
   reduceFixture,
+  type DisputeOutcome,
   type FixtureScore,
   type FixtureState,
   type SettlementReadiness

@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  canonicalBytes,
+  computeFixtureConfigurationHash,
   deriveSettlementReadiness,
   emptyFixtureState,
   FixtureSchema,
@@ -50,6 +53,27 @@ function matchEvent(overrides: Record<string, unknown> = {}): MatchEvent {
   })
 }
 
+function fixtureConfigurationHash(value = fixture()): `0x${string}` {
+  const serializedFixture = {
+    ...value,
+    refereeFeeUnits: value.refereeFeeUnits.toString(10)
+  }
+  return `0x${createHash('sha256').update(canonicalBytes(serializedFixture)).digest('hex')}`
+}
+
+function fixtureCreated(value = fixture(), overrides: Record<string, unknown> = {}): MatchEvent {
+  return matchEvent({
+    eventId: 'fixture-created',
+    eventType: 'fixtureCreated',
+    lamportTime: 0,
+    payload: { configurationHash: fixtureConfigurationHash(value) },
+    signature: 'signature-fixture-created',
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer',
+    ...overrides
+  })
+}
+
 function goal(eventId: string, lamportTime: number): MatchEvent {
   return matchEvent({
     eventId,
@@ -93,21 +117,73 @@ function acceptance(side: 'home' | 'away', hash = reportHash, lamportTime = 12):
   })
 }
 
-function dispute(hash = reportHash): MatchEvent {
+function dispute(hash = reportHash, lamportTime = 12): MatchEvent {
   return matchEvent({
-    eventId: `dispute-${hash.slice(2, 6)}`,
+    eventId: `dispute-${hash.slice(2, 6)}-${lamportTime}`,
     eventType: 'reportDispute',
-    lamportTime: 12,
+    lamportTime,
     payload: { reason: 'The score is disputed.', reportHash: hash },
-    signature: `signature-dispute-${hash.slice(2, 6)}`,
+    signature: `signature-dispute-${hash.slice(2, 6)}-${lamportTime}`,
     writerPublicKey: keys.away,
     writerRole: 'awayCaptain'
   })
 }
 
+function disputeResolution(settlementApproved: boolean, lamportTime = 15): MatchEvent {
+  return matchEvent({
+    eventId: `dispute-resolution-${settlementApproved}-${lamportTime}`,
+    eventType: 'disputeResolution',
+    lamportTime,
+    payload: { reasonHash: `0x${'c3'.repeat(32)}`, settlementApproved },
+    signature: `signature-dispute-resolution-${settlementApproved}-${lamportTime}`,
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer'
+  })
+}
+
+function settlementReceipt(lamportTime = 20): MatchEvent {
+  return matchEvent({
+    eventId: `settlement-receipt-${lamportTime}`,
+    eventType: 'settlementReceipt',
+    lamportTime,
+    payload: { transactionHash: `0x${'d4'.repeat(32)}` },
+    signature: `signature-settlement-receipt-${lamportTime}`,
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer'
+  })
+}
+
 describe('fixture authorization and reductions', () => {
+  it('computes the fixture configuration hash from canonical decimal-bigint bytes', () => {
+    expect(computeFixtureConfigurationHash(fixture())).toBe(fixtureConfigurationHash())
+  })
+
   it('requires distinct configured keys for the two captain roles', () => {
     expect(() => emptyFixtureState(fixture({ awayCaptainPublicKey: keys.home }))).toThrow('CAPTAIN_KEYS_MUST_DIFFER')
+  })
+
+  it('does not authorize match events before a matching fixture-created event', () => {
+    expect(() => reduceFixture([goal('goal-before-fixture', 1)], emptyFixtureState(fixture())))
+      .toThrow('FIXTURE_NOT_CREATED')
+  })
+
+  it('rejects fixture creation when its configuration hash does not bind the seeded fixture', () => {
+    const mismatchedCreation = fixtureCreated(fixture(), {
+      payload: { configurationHash: `0x${'ff'.repeat(32)}` }
+    })
+
+    expect(() => reduceFixture([mismatchedCreation], emptyFixtureState(fixture())))
+      .toThrow('FIXTURE_CONFIGURATION_HASH_MISMATCH')
+  })
+
+  it('authorizes subsequent events after matching fixture creation', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      goal('authorized-goal', 1)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.created).toBe(true)
+    expect(state.score).toEqual({ home: 1, away: 0 })
   })
 
   it('rejects a captain issuing a referee-only red card', () => {
@@ -143,11 +219,13 @@ describe('fixture authorization and reductions', () => {
       writerRole: 'homeCaptain'
     })
 
-    expect(() => validateEventForRole(event, emptyFixtureState(fixture()))).not.toThrow()
+    const createdState = reduceFixture([fixtureCreated()], emptyFixtureState(fixture()))
+    expect(() => validateEventForRole(event, createdState)).not.toThrow()
   })
 
   it('keeps corrections in history while removing their targets from effective score', () => {
     const state = reduceFixture([
+      fixtureCreated(),
       goal('goal-1', 1),
       matchEvent({
         eventId: 'correction-1',
@@ -158,18 +236,177 @@ describe('fixture authorization and reductions', () => {
       })
     ], emptyFixtureState(fixture()))
 
-    expect(state.timeline.map((event) => event.eventId)).toEqual(['goal-1', 'correction-1'])
+    expect(state.timeline.map((event) => event.eventId)).toEqual(['fixture-created', 'goal-1', 'correction-1'])
     expect(state.supersededEventIds).toEqual(['goal-1'])
     expect(state.effectiveEvents.map((event) => event.eventId)).not.toContain('goal-1')
     expect(state.score).toEqual({ home: 0, away: 0 })
   })
 
+  it.each([
+    matchEvent({
+      eventId: 'correctable-yellow-card',
+      eventType: 'yellowCard',
+      payload: { minute: 1, player: 'Player H2', side: 'home' },
+      signature: 'signature-correctable-yellow-card'
+    }),
+    matchEvent({
+      eventId: 'correctable-red-card',
+      eventType: 'redCard',
+      payload: { minute: 1, player: 'Player A3', side: 'away' },
+      signature: 'signature-correctable-red-card'
+    }),
+    matchEvent({
+      eventId: 'correctable-substitution',
+      eventType: 'substitution',
+      payload: { minute: 1, playerIn: 'Player H12', playerOut: 'Player H7', side: 'home' },
+      signature: 'signature-correctable-substitution'
+    }),
+    matchEvent({
+      eventId: 'correctable-incident',
+      eventType: 'incident',
+      payload: { minute: 1, people: ['Player A3'], summary: 'Official incident.' },
+      signature: 'signature-correctable-incident'
+    })
+  ])('allows a correction to supersede match-content event $eventType', (target) => {
+    const correction = matchEvent({
+      eventId: `correction-${target.eventId}`,
+      eventType: 'correction',
+      lamportTime: 2,
+      payload: { reason: 'Match content corrected.', targetEventId: target.eventId },
+      signature: `signature-correction-${target.eventId}`
+    })
+    const state = reduceFixture([fixtureCreated(), target, correction], emptyFixtureState(fixture()))
+
+    expect(state.timeline.map((event) => event.eventId)).toContain(target.eventId)
+    expect(state.timeline.map((event) => event.eventId)).toContain(correction.eventId)
+    expect(state.supersededEventIds).toContain(target.eventId)
+  })
+
+  it.each([
+    {
+      name: 'fixture lifecycle',
+      targetId: 'fixture-created',
+      events: [fixtureCreated()]
+    },
+    {
+      name: 'funding',
+      targetId: 'fixture-funded',
+      events: [
+        fixtureCreated(),
+        matchEvent({
+          eventId: 'fixture-funded',
+          eventType: 'fixtureFunded',
+          lamportTime: 1,
+          payload: { transactionHash: `0x${'01'.repeat(32)}` },
+          signature: 'signature-fixture-funded',
+          writerPublicKey: keys.organizer,
+          writerRole: 'organizer'
+        })
+      ]
+    },
+    {
+      name: 'kickoff',
+      targetId: 'kickoff',
+      events: [
+        fixtureCreated(),
+        matchEvent({
+          eventId: 'kickoff',
+          eventType: 'kickoff',
+          lamportTime: 1,
+          payload: { minute: 0 },
+          signature: 'signature-kickoff'
+        })
+      ]
+    },
+    {
+      name: 'full time',
+      targetId: 'full-time',
+      events: [fixtureCreated(), fullTime()]
+    },
+    {
+      name: 'report proposal',
+      targetId: 'proposal-a1a1',
+      events: [fixtureCreated(), fullTime(), proposal()]
+    },
+    {
+      name: 'report acceptance',
+      targetId: `acceptance-home-${reportHash.slice(2, 6)}-12`,
+      events: [fixtureCreated(), fullTime(), proposal(), acceptance('home')]
+    },
+    {
+      name: 'report dispute',
+      targetId: `dispute-${reportHash.slice(2, 6)}-12`,
+      events: [fixtureCreated(), fullTime(), proposal(), dispute()]
+    },
+    {
+      name: 'dispute resolution',
+      targetId: 'dispute-resolution-false-15',
+      events: [fixtureCreated(), fullTime(), proposal(), dispute(), disputeResolution(false)]
+    },
+    {
+      name: 'settlement receipt',
+      targetId: 'settlement-receipt-20',
+      events: [
+        fixtureCreated(),
+        fullTime(),
+        proposal(),
+        acceptance('home'),
+        acceptance('away', reportHash, 13),
+        settlementReceipt()
+      ]
+    },
+    {
+      name: 'correction',
+      targetId: 'first-correction',
+      events: [
+        fixtureCreated(),
+        goal('goal-for-first-correction', 1),
+        matchEvent({
+          eventId: 'first-correction',
+          eventType: 'correction',
+          lamportTime: 2,
+          payload: { reason: 'Disallowed.', targetEventId: 'goal-for-first-correction' },
+          signature: 'signature-first-correction'
+        })
+      ]
+    },
+    {
+      name: 'correction request',
+      targetId: 'correction-request',
+      events: [
+        fixtureCreated(),
+        matchEvent({
+          eventId: 'correction-request',
+          eventType: 'correctionRequest',
+          lamportTime: 1,
+          payload: { reason: 'Review requested.', targetEventId: 'fixture-created' },
+          signature: 'signature-correction-request',
+          writerPublicKey: keys.home,
+          writerRole: 'homeCaptain'
+        })
+      ]
+    }
+  ])('rejects corrections targeting $name events', ({ events, targetId }) => {
+    const correction = matchEvent({
+      eventId: `forbidden-correction-${targetId}`,
+      eventType: 'correction',
+      lamportTime: 100,
+      payload: { reason: 'Forbidden target.', targetEventId: targetId },
+      signature: `signature-forbidden-correction-${targetId}`
+    })
+
+    expect(() => reduceFixture([...events, correction], emptyFixtureState(fixture())))
+      .toThrow('CORRECTION_TARGET_FORBIDDEN')
+  })
+
   it('requires full time before a referee can propose a report', () => {
-    expect(() => reduceFixture([proposal()], emptyFixtureState(fixture()))).toThrow('FULL_TIME_REQUIRED')
+    expect(() => reduceFixture([fixtureCreated(), proposal()], emptyFixtureState(fixture())))
+      .toThrow('FULL_TIME_REQUIRED')
   })
 
   it('requires both distinct captains to accept the current report hash', () => {
     const state = reduceFixture([
+      fixtureCreated(),
       fullTime(),
       proposal(),
       acceptance('home'),
@@ -179,26 +416,9 @@ describe('fixture authorization and reductions', () => {
     expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash })
   })
 
-  it('withdraws settlement readiness when a correction supersedes full time', () => {
-    const state = reduceFixture([
-      fullTime(),
-      proposal(),
-      acceptance('home'),
-      acceptance('away', reportHash, 13),
-      matchEvent({
-        eventId: 'correction-full-time',
-        eventType: 'correction',
-        lamportTime: 14,
-        payload: { reason: 'Full time was recorded in error.', targetEventId: 'full-time' },
-        signature: 'signature-correction-full-time'
-      })
-    ], emptyFixtureState(fixture()))
-
-    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
-  })
-
   it('does not count duplicate approvals from one captain as dual acceptance', () => {
     const state = reduceFixture([
+      fixtureCreated(),
       fullTime(),
       proposal(),
       acceptance('home'),
@@ -210,6 +430,7 @@ describe('fixture authorization and reductions', () => {
 
   it('rejects an acceptance for a hash other than the current proposal', () => {
     expect(() => reduceFixture([
+      fixtureCreated(),
       fullTime(),
       proposal(),
       acceptance('home', differentReportHash)
@@ -218,10 +439,148 @@ describe('fixture authorization and reductions', () => {
 
   it('does not let an acceptance overwrite an unresolved dispute', () => {
     expect(() => reduceFixture([
+      fixtureCreated(),
       fullTime(),
       proposal(),
       dispute(),
       acceptance('home', reportHash, 13)
     ], emptyFixtureState(fixture()))).toThrow('DISPUTE_UNRESOLVED')
+  })
+
+  it('invalidates captain approvals when a dispute opens', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      acceptance('home'),
+      acceptance('away', reportHash, 13),
+      dispute(reportHash, 14)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.reportAcceptances).toEqual({ home: null, away: null })
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
+  })
+
+  it('tracks a rejected dispute outcome and keeps that report epoch not ready', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      acceptance('home'),
+      acceptance('away', reportHash, 13),
+      dispute(reportHash, 14),
+      disputeResolution(false)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.disputeOutcome).toEqual({
+      reportHash,
+      resolutionEventId: 'dispute-resolution-false-15',
+      settlementApproved: false
+    })
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
+  })
+
+  it('uses settlement-approved dispute resolution as an explicit organizer readiness path', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      acceptance('home'),
+      dispute(reportHash, 14),
+      disputeResolution(true)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.reportAcceptances).toEqual({ home: null, away: null })
+    expect(state.disputeOutcome?.settlementApproved).toBe(true)
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash })
+  })
+
+  it('blocks a new proposal until the current dispute is resolved', () => {
+    expect(() => reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      dispute(),
+      matchEvent({ ...proposal(differentReportHash), lamportTime: 16 })
+    ], emptyFixtureState(fixture()))).toThrow('DISPUTE_UNRESOLVED')
+  })
+
+  it('starts a fresh approval epoch with a later proposal after dispute resolution', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      dispute(),
+      disputeResolution(false),
+      matchEvent({
+        ...proposal(differentReportHash),
+        eventId: 'proposal-fresh-epoch',
+        lamportTime: 16
+      }),
+      acceptance('home', differentReportHash, 17),
+      acceptance('away', differentReportHash, 18)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.disputeOutcome).toBeNull()
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash: differentReportHash })
+  })
+
+  it('converges for one-shot, partitioned, and arrival-permuted reductions', () => {
+    const events = [
+      fixtureCreated(),
+      goal('later-goal', 20),
+      goal('earlier-goal', 5),
+      fullTime(),
+      matchEvent({ ...proposal(), lamportTime: 30 }),
+      acceptance('home', reportHash, 40),
+      acceptance('away', reportHash, 50)
+    ]
+    const oneShot = reduceFixture(events, emptyFixtureState(fixture()))
+    const partitioned = reduceFixture(
+      [goal('earlier-goal', 5), acceptance('home', reportHash, 40), acceptance('away', reportHash, 50)],
+      reduceFixture(
+        [fixtureCreated(), goal('later-goal', 20), fullTime(), matchEvent({ ...proposal(), lamportTime: 30 })],
+        emptyFixtureState(fixture())
+      )
+    )
+    const arrivalPermuted = reduceFixture(
+      [acceptance('away', reportHash, 50), goal('later-goal', 20), fixtureCreated(),
+        acceptance('home', reportHash, 40), matchEvent({ ...proposal(), lamportTime: 30 }),
+        fullTime(), goal('earlier-goal', 5)],
+      emptyFixtureState(fixture())
+    )
+
+    expect(partitioned).toEqual(oneShot)
+    expect(arrivalPermuted).toEqual(oneShot)
+  })
+
+  it('deduplicates an event ID only when the canonical event content is identical', () => {
+    const created = fixtureCreated()
+    const once = reduceFixture([created], emptyFixtureState(fixture()))
+
+    expect(reduceFixture([created], once)).toEqual(once)
+
+    const conflicting = fixtureCreated(fixture(), { signature: 'different-signature' })
+    expect(() => reduceFixture([conflicting], once)).toThrow('DUPLICATE_EVENT_ID_CONFLICT')
+  })
+
+  it('requires readiness before settlement and consumes readiness after one receipt', () => {
+    expect(() => reduceFixture([
+      fixtureCreated(),
+      settlementReceipt()
+    ], emptyFixtureState(fixture()))).toThrow('SETTLEMENT_NOT_READY')
+
+    const readyState = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(),
+      acceptance('home'),
+      acceptance('away', reportHash, 13)
+    ], emptyFixtureState(fixture()))
+    const settledState = reduceFixture([settlementReceipt()], readyState)
+
+    expect(settledState.settlementReceiptEventId).toBe('settlement-receipt-20')
+    expect(deriveSettlementReadiness(settledState)).toEqual({ ready: false })
+    expect(() => reduceFixture([settlementReceipt(21)], settledState)).toThrow('SETTLEMENT_ALREADY_RECORDED')
   })
 })

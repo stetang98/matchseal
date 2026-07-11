@@ -1,4 +1,5 @@
 import { MatchEventSchema, type Fixture, type MatchEvent, type MatchEventType, type MatchRole } from './events.js'
+import { computeFixtureConfigurationHash } from './canonical.js'
 import type { FixtureState } from './reducer.js'
 
 const refereeOnlyEventTypes = new Set<MatchEventType>([
@@ -65,4 +66,15 @@ export function validateEventForRole(event: MatchEvent, state: FixtureState): vo
   }
 
   assertAllowedRole(parsedEvent)
+
+  if (parsedEvent.eventType === 'fixtureCreated') {
+    if (parsedEvent.payload.configurationHash !== computeFixtureConfigurationHash(state.fixture)) {
+      throw new Error('FIXTURE_CONFIGURATION_HASH_MISMATCH')
+    }
+    return
+  }
+
+  if (!state.created) {
+    throw new Error('FIXTURE_NOT_CREATED')
+  }
 }

@@ -1,10 +1,23 @@
-import { canonicalizeEvents } from './canonical.js'
-import { FixtureSchema, MatchEventSchema, type Fixture, type MatchEvent } from './events.js'
+import { Buffer } from 'node:buffer'
+import { canonicalBytes, canonicalizeEvents } from './canonical.js'
+import {
+  FixtureSchema,
+  MatchEventSchema,
+  type Fixture,
+  type MatchEvent,
+  type MatchEventType
+} from './events.js'
 import { validateEventForRole } from './policy.js'
 
 export interface FixtureScore {
   readonly home: number
   readonly away: number
+}
+
+export interface DisputeOutcome {
+  readonly reportHash: string
+  readonly resolutionEventId: string
+  readonly settlementApproved: boolean
 }
 
 export interface FixtureState {
@@ -23,12 +36,21 @@ export interface FixtureState {
     away: string | null
   }>
   readonly unresolvedDisputeEventIds: readonly string[]
+  readonly disputeOutcome: DisputeOutcome | null
   readonly settlementReceiptEventId: string | null
 }
 
 export type SettlementReadiness =
   | { readonly ready: true; readonly reportHash: string }
   | { readonly ready: false }
+
+const matchContentEventTypes = new Set<MatchEventType>([
+  'goal',
+  'yellowCard',
+  'redCard',
+  'substitution',
+  'incident'
+])
 
 function isEffectiveEvent(event: MatchEvent, supersededEventIds: ReadonlySet<string>): boolean {
   return event.writerRole === 'referee' &&
@@ -49,6 +71,8 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
   let homeAcceptance: string | null = null
   let awayAcceptance: string | null = null
   let unresolvedDisputeEventIds: string[] = []
+  let activeDisputeReportHash: string | null = null
+  let disputeOutcome: DisputeOutcome | null = null
   let settlementReceiptEventId: string | null = null
 
   for (const event of activeTimeline) {
@@ -72,6 +96,9 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
         proposedReportHash = event.payload.reportHash
         homeAcceptance = null
         awayAcceptance = null
+        unresolvedDisputeEventIds = []
+        activeDisputeReportHash = null
+        disputeOutcome = null
         break
       case 'reportAcceptance':
         if (event.writerRole === 'homeCaptain') {
@@ -81,10 +108,22 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
         }
         break
       case 'reportDispute':
+        homeAcceptance = null
+        awayAcceptance = null
         unresolvedDisputeEventIds = [...unresolvedDisputeEventIds, event.eventId]
+        activeDisputeReportHash = event.payload.reportHash
+        disputeOutcome = null
         break
       case 'disputeResolution':
         unresolvedDisputeEventIds = []
+        if (activeDisputeReportHash !== null) {
+          disputeOutcome = {
+            reportHash: activeDisputeReportHash,
+            resolutionEventId: event.eventId,
+            settlementApproved: event.payload.settlementApproved
+          }
+        }
+        activeDisputeReportHash = null
         break
       case 'settlementReceipt':
         settlementReceiptEventId = event.eventId
@@ -112,6 +151,7 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
     proposedReportHash,
     reportAcceptances: { home: homeAcceptance, away: awayAcceptance },
     unresolvedDisputeEventIds,
+    disputeOutcome,
     settlementReceiptEventId
   }
 }
@@ -125,16 +165,22 @@ export function emptyFixtureState(fixture: Fixture): FixtureState {
 }
 
 function validateTransition(event: MatchEvent, state: FixtureState): void {
-  if (state.timeline.some((entry) => entry.eventId === event.eventId)) {
-    throw new Error('DUPLICATE_EVENT_ID')
-  }
-
   switch (event.eventType) {
-    case 'correction':
-      if (!state.timeline.some((entry) => entry.eventId === event.payload.targetEventId)) {
-        throw new Error('CORRECTION_TARGET_UNKNOWN')
+    case 'fixtureCreated':
+      if (state.created) {
+        throw new Error('FIXTURE_ALREADY_CREATED')
       }
       break
+    case 'correction': {
+      const target = state.timeline.find((entry) => entry.eventId === event.payload.targetEventId)
+      if (target === undefined) {
+        throw new Error('CORRECTION_TARGET_UNKNOWN')
+      }
+      if (!matchContentEventTypes.has(target.eventType)) {
+        throw new Error('CORRECTION_TARGET_FORBIDDEN')
+      }
+      break
+    }
     case 'reportProposal':
       if (state.fullTimeEventId === null) {
         throw new Error('FULL_TIME_REQUIRED')
@@ -153,6 +199,9 @@ function validateTransition(event: MatchEvent, state: FixtureState): void {
       if (state.unresolvedDisputeEventIds.length > 0) {
         throw new Error('DISPUTE_UNRESOLVED')
       }
+      if (state.disputeOutcome !== null) {
+        throw new Error('REPORT_EPOCH_CLOSED')
+      }
       break
     case 'reportDispute':
       if (state.proposedReportHash === null) {
@@ -161,13 +210,26 @@ function validateTransition(event: MatchEvent, state: FixtureState): void {
       if (event.payload.reportHash !== state.proposedReportHash) {
         throw new Error('REPORT_HASH_MISMATCH')
       }
+      if (state.unresolvedDisputeEventIds.length > 0) {
+        throw new Error('DISPUTE_UNRESOLVED')
+      }
+      if (state.disputeOutcome !== null) {
+        throw new Error('REPORT_EPOCH_CLOSED')
+      }
       break
     case 'disputeResolution':
       if (state.unresolvedDisputeEventIds.length === 0) {
         throw new Error('DISPUTE_RESOLUTION_NOT_REQUIRED')
       }
       break
-    case 'fixtureCreated':
+    case 'settlementReceipt':
+      if (state.settlementReceiptEventId !== null) {
+        throw new Error('SETTLEMENT_ALREADY_RECORDED')
+      }
+      if (!deriveSettlementReadiness(state).ready) {
+        throw new Error('SETTLEMENT_NOT_READY')
+      }
+      break
     case 'fixtureFunded':
     case 'kickoff':
     case 'fullTime':
@@ -177,32 +239,78 @@ function validateTransition(event: MatchEvent, state: FixtureState): void {
     case 'substitution':
     case 'incident':
     case 'correctionRequest':
-    case 'settlementReceipt':
       break
   }
 }
 
-export function reduceFixture(events: readonly MatchEvent[], initialState: FixtureState): FixtureState {
-  let state = initialState
+function canonicalEventContent(event: MatchEvent): string {
+  return Buffer.from(canonicalBytes(event)).toString('hex')
+}
 
-  for (const event of canonicalizeEvents(events)) {
-    const parsedEvent = MatchEventSchema.parse(event)
-    validateEventForRole(parsedEvent, state)
-    validateTransition(parsedEvent, state)
+function mergeEventTimeline(prior: readonly MatchEvent[], incoming: readonly MatchEvent[]): MatchEvent[] {
+  const eventById = new Map<string, { readonly content: string; readonly event: MatchEvent }>()
 
-    const supersededEventIds = parsedEvent.eventType === 'correction'
-      ? [...state.supersededEventIds, parsedEvent.payload.targetEventId]
+  for (const candidate of [...prior, ...incoming]) {
+    const event = MatchEventSchema.parse(candidate)
+    const content = canonicalEventContent(event)
+    const existing = eventById.get(event.eventId)
+
+    if (existing !== undefined) {
+      if (existing.content !== content) {
+        throw new Error('DUPLICATE_EVENT_ID_CONFLICT')
+      }
+      continue
+    }
+
+    eventById.set(event.eventId, { content, event })
+  }
+
+  return canonicalizeEvents([...eventById.values()].map(({ event }) => event))
+}
+
+function replayFixture(fixture: Fixture, timeline: readonly MatchEvent[]): FixtureState {
+  let state = emptyFixtureState(fixture)
+
+  for (const event of timeline) {
+    validateEventForRole(event, state)
+    validateTransition(event, state)
+
+    const supersededEventIds = event.eventType === 'correction' &&
+      !state.supersededEventIds.includes(event.payload.targetEventId)
+      ? [...state.supersededEventIds, event.payload.targetEventId]
       : state.supersededEventIds
-    state = deriveState(state.fixture, [...state.timeline, parsedEvent], supersededEventIds)
+    state = deriveState(state.fixture, [...state.timeline, event], supersededEventIds)
   }
 
   return state
 }
 
+export function reduceFixture(events: readonly MatchEvent[], initialState: FixtureState): FixtureState {
+  return replayFixture(initialState.fixture, mergeEventTimeline(initialState.timeline, events))
+}
+
 export function deriveSettlementReadiness(state: FixtureState): SettlementReadiness {
-  const { fullTimeEventId, proposedReportHash, reportAcceptances, unresolvedDisputeEventIds } = state
-  if (fullTimeEventId === null || proposedReportHash === null || unresolvedDisputeEventIds.length > 0 ||
-    reportAcceptances.home !== proposedReportHash || reportAcceptances.away !== proposedReportHash) {
+  const {
+    disputeOutcome,
+    fullTimeEventId,
+    proposedReportHash,
+    reportAcceptances,
+    settlementReceiptEventId,
+    unresolvedDisputeEventIds
+  } = state
+
+  if (settlementReceiptEventId !== null || fullTimeEventId === null || proposedReportHash === null ||
+    unresolvedDisputeEventIds.length > 0) {
+    return { ready: false }
+  }
+
+  if (disputeOutcome !== null) {
+    return disputeOutcome.reportHash === proposedReportHash && disputeOutcome.settlementApproved
+      ? { ready: true, reportHash: proposedReportHash }
+      : { ready: false }
+  }
+
+  if (reportAcceptances.home !== proposedReportHash || reportAcceptances.away !== proposedReportHash) {
     return { ready: false }
   }
 
