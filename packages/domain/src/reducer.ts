@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { canonicalBytes, canonicalizeEvents } from './canonical.js'
+import { canonicalBytes, canonicalizeEvents, computeContentRevisionHash } from './canonical.js'
 import {
   FixtureSchema,
   MatchEventSchema,
@@ -31,6 +31,8 @@ export interface FixtureState {
   readonly kickoffEventId: string | null
   readonly fullTimeEventId: string | null
   readonly proposedReportHash: string | null
+  readonly currentContentRevisionHash: string
+  readonly proposedContentRevisionHash: string | null
   readonly reportAcceptances: Readonly<{
     home: string | null
     away: string | null
@@ -68,6 +70,7 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
   let kickoffEventId: string | null = null
   let fullTimeEventId: string | null = null
   let proposedReportHash: string | null = null
+  let proposedContentRevisionHash: string | null = null
   let homeAcceptance: string | null = null
   let awayAcceptance: string | null = null
   let unresolvedDisputeEventIds: string[] = []
@@ -94,6 +97,7 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
         break
       case 'reportProposal':
         proposedReportHash = event.payload.reportHash
+        proposedContentRevisionHash = event.payload.contentRevisionHash
         homeAcceptance = null
         awayAcceptance = null
         unresolvedDisputeEventIds = []
@@ -149,6 +153,8 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
     kickoffEventId,
     fullTimeEventId,
     proposedReportHash,
+    currentContentRevisionHash: computeContentRevisionHash(fixture, timeline),
+    proposedContentRevisionHash,
     reportAcceptances: { home: homeAcceptance, away: awayAcceptance },
     unresolvedDisputeEventIds,
     disputeOutcome,
@@ -291,15 +297,18 @@ export function reduceFixture(events: readonly MatchEvent[], initialState: Fixtu
 
 export function deriveSettlementReadiness(state: FixtureState): SettlementReadiness {
   const {
+    currentContentRevisionHash,
     disputeOutcome,
     fullTimeEventId,
     proposedReportHash,
+    proposedContentRevisionHash,
     reportAcceptances,
     settlementReceiptEventId,
     unresolvedDisputeEventIds
   } = state
 
   if (settlementReceiptEventId !== null || fullTimeEventId === null || proposedReportHash === null ||
+    proposedContentRevisionHash === null || proposedContentRevisionHash !== currentContentRevisionHash ||
     unresolvedDisputeEventIds.length > 0) {
     return { ready: false }
   }

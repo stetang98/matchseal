@@ -75,6 +75,11 @@ const ReportHashPayloadSchema = z.object({
   reportHash: HashSchema
 }).strict()
 
+const ReportProposalPayloadSchema = z.object({
+  reportHash: HashSchema,
+  contentRevisionHash: HashSchema
+}).strict()
+
 const DisputePayloadSchema = z.object({
   reportHash: HashSchema,
   reason: NonEmptyStringSchema
@@ -113,7 +118,7 @@ export const MatchEventSchema = z.discriminatedUnion('eventType', [
   eventSchema('incident', IncidentPayloadSchema),
   eventSchema('correction', CorrectionPayloadSchema),
   eventSchema('correctionRequest', CorrectionPayloadSchema),
-  eventSchema('reportProposal', ReportHashPayloadSchema),
+  eventSchema('reportProposal', ReportProposalPayloadSchema),
   eventSchema('reportAcceptance', ReportHashPayloadSchema),
   eventSchema('reportDispute', DisputePayloadSchema),
   eventSchema('disputeResolution', z.object({ reasonHash: HashSchema, settlementApproved: z.boolean() }).strict()),

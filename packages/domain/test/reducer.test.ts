@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   canonicalBytes,
+  computeContentRevisionHash,
   computeFixtureConfigurationHash,
   deriveSettlementReadiness,
   emptyFixtureState,
@@ -93,12 +94,15 @@ function fullTime(): MatchEvent {
   })
 }
 
-function proposal(hash = reportHash): MatchEvent {
+function proposal(
+  hash = reportHash,
+  contentRevisionHash = computeContentRevisionHash(fixture(), [fixtureCreated(), fullTime()])
+): MatchEvent {
   return matchEvent({
     eventId: `proposal-${hash.slice(2, 6)}`,
     eventType: 'reportProposal',
     lamportTime: 11,
-    payload: { reportHash: hash },
+    payload: { contentRevisionHash, reportHash: hash },
     signature: `signature-proposal-${hash.slice(2, 6)}`
   })
 }
@@ -156,6 +160,68 @@ function settlementReceipt(lamportTime = 20): MatchEvent {
 describe('fixture authorization and reductions', () => {
   it('computes the fixture configuration hash from canonical decimal-bigint bytes', () => {
     expect(computeFixtureConfigurationHash(fixture())).toBe(fixtureConfigurationHash())
+  })
+
+  it.each([
+    fixtureCreated(),
+    matchEvent({
+      eventId: 'revision-fixture-funded',
+      eventType: 'fixtureFunded',
+      payload: { transactionHash: `0x${'01'.repeat(32)}` },
+      writerPublicKey: keys.organizer,
+      writerRole: 'organizer'
+    }),
+    matchEvent({ eventId: 'revision-kickoff', eventType: 'kickoff', payload: { minute: 0 } }),
+    fullTime(),
+    goal('revision-goal', 2),
+    matchEvent({
+      eventId: 'revision-yellow-card',
+      eventType: 'yellowCard',
+      payload: { minute: 1, player: 'Player H2', side: 'home' }
+    }),
+    matchEvent({
+      eventId: 'revision-red-card',
+      eventType: 'redCard',
+      payload: { minute: 1, player: 'Player A3', side: 'away' }
+    }),
+    matchEvent({
+      eventId: 'revision-substitution',
+      eventType: 'substitution',
+      payload: { minute: 1, playerIn: 'Player H12', playerOut: 'Player H7', side: 'home' }
+    }),
+    matchEvent({
+      eventId: 'revision-incident',
+      eventType: 'incident',
+      payload: { minute: 1, people: ['Player A3'], summary: 'Official incident.' }
+    }),
+    matchEvent({
+      eventId: 'revision-correction',
+      eventType: 'correction',
+      payload: { reason: 'Correct the event.', targetEventId: 'revision-goal' }
+    }),
+    matchEvent({
+      eventId: 'revision-correction-request',
+      eventType: 'correctionRequest',
+      payload: { reason: 'Review the event.', targetEventId: 'revision-goal' },
+      writerPublicKey: keys.home,
+      writerRole: 'homeCaptain'
+    })
+  ])('includes canonical $eventType events in the content revision', (event) => {
+    expect(computeContentRevisionHash(fixture(), [event]))
+      .not.toBe(computeContentRevisionHash(fixture(), []))
+  })
+
+  it('excludes report-control and settlement events from the content revision', () => {
+    const revision = computeContentRevisionHash(fixture(), [])
+    const controls = [
+      proposal(reportHash, revision),
+      acceptance('home'),
+      dispute(),
+      disputeResolution(true),
+      settlementReceipt()
+    ]
+
+    expect(computeContentRevisionHash(fixture(), controls)).toBe(revision)
   })
 
   it('requires distinct configured keys for the two captain roles', () => {
@@ -416,6 +482,118 @@ describe('fixture authorization and reductions', () => {
     expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash })
   })
 
+  it('invalidates captain-approved readiness when canonical match content changes', () => {
+    const originalContent = [fixtureCreated(), fullTime()]
+    const approvedRevision = computeContentRevisionHash(fixture(), originalContent)
+    const changedContent = goal('goal-after-approval', 14)
+    const state = reduceFixture([
+      ...originalContent,
+      proposal(reportHash, approvedRevision),
+      acceptance('home'),
+      acceptance('away', reportHash, 13),
+      changedContent
+    ], emptyFixtureState(fixture()))
+
+    expect(state.proposedContentRevisionHash).toBe(approvedRevision)
+    expect(state.currentContentRevisionHash).toBe(
+      computeContentRevisionHash(fixture(), [...originalContent, changedContent])
+    )
+    expect(state.currentContentRevisionHash).not.toBe(state.proposedContentRevisionHash)
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
+    expect(() => reduceFixture([settlementReceipt()], state)).toThrow('SETTLEMENT_NOT_READY')
+  })
+
+  it('invalidates organizer-approved readiness when canonical match content changes', () => {
+    const originalContent = [fixtureCreated(), fullTime()]
+    const approvedRevision = computeContentRevisionHash(fixture(), originalContent)
+    const changedContent = matchEvent({
+      eventId: 'incident-after-resolution',
+      eventType: 'incident',
+      lamportTime: 16,
+      payload: { minute: 90, people: ['Player H9'], summary: 'Post-match incident.' },
+      signature: 'signature-incident-after-resolution'
+    })
+    const state = reduceFixture([
+      ...originalContent,
+      proposal(reportHash, approvedRevision),
+      dispute(),
+      disputeResolution(true),
+      changedContent
+    ], emptyFixtureState(fixture()))
+
+    expect(state.disputeOutcome?.settlementApproved).toBe(true)
+    expect(state.currentContentRevisionHash).not.toBe(state.proposedContentRevisionHash)
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
+    expect(() => reduceFixture([settlementReceipt()], state)).toThrow('SETTLEMENT_NOT_READY')
+  })
+
+  it('converges to stale readiness when a correction arrives retroactively', () => {
+    const originalGoal = goal('retroactive-goal', 5)
+    const originalContent = [fixtureCreated(), originalGoal, fullTime()]
+    const approvedRevision = computeContentRevisionHash(fixture(), originalContent)
+    const readyState = reduceFixture([
+      ...originalContent,
+      proposal(reportHash, approvedRevision),
+      acceptance('home'),
+      acceptance('away', reportHash, 13)
+    ], emptyFixtureState(fixture()))
+    const retroactiveCorrection = matchEvent({
+      eventId: 'retroactive-correction',
+      eventType: 'correction',
+      lamportTime: 6,
+      payload: { reason: 'Goal was disallowed.', targetEventId: originalGoal.eventId },
+      signature: 'signature-retroactive-correction'
+    })
+
+    const correctedState = reduceFixture([retroactiveCorrection], readyState)
+
+    expect(correctedState.timeline.map((event) => event.eventId)).toEqual([
+      'fixture-created',
+      'retroactive-goal',
+      'retroactive-correction',
+      'full-time',
+      `proposal-${reportHash.slice(2, 6)}`,
+      `acceptance-home-${reportHash.slice(2, 6)}-12`,
+      `acceptance-away-${reportHash.slice(2, 6)}-13`
+    ])
+    expect(correctedState.supersededEventIds).toContain(originalGoal.eventId)
+    expect(correctedState.currentContentRevisionHash).not.toBe(approvedRevision)
+    expect(deriveSettlementReadiness(correctedState)).toEqual({ ready: false })
+  })
+
+  it('recovers stale content through a fresh proposal for the current revision', () => {
+    const originalContent = [fixtureCreated(), fullTime()]
+    const approvedRevision = computeContentRevisionHash(fixture(), originalContent)
+    const changedContent = goal('goal-before-reproposal', 14)
+    const currentRevision = computeContentRevisionHash(fixture(), [...originalContent, changedContent])
+    const freshProposal = matchEvent({
+      ...proposal(differentReportHash, currentRevision),
+      eventId: 'proposal-current-revision',
+      lamportTime: 20,
+      signature: 'signature-proposal-current-revision'
+    })
+    const staleState = reduceFixture([
+      ...originalContent,
+      proposal(reportHash, approvedRevision),
+      acceptance('home'),
+      acceptance('away', reportHash, 13),
+      changedContent
+    ], emptyFixtureState(fixture()))
+
+    expect(deriveSettlementReadiness(staleState)).toEqual({ ready: false })
+
+    const state = reduceFixture([
+      freshProposal,
+      acceptance('home', differentReportHash, 21),
+      acceptance('away', differentReportHash, 22)
+    ], staleState)
+
+    expect(state.currentContentRevisionHash).toBe(currentRevision)
+    expect(state.proposedContentRevisionHash).toBe(currentRevision)
+    expect(state.reportAcceptances).toEqual({ home: differentReportHash, away: differentReportHash })
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash: differentReportHash })
+  })
+
   it('does not count duplicate approvals from one captain as dual acceptance', () => {
     const state = reduceFixture([
       fixtureCreated(),
@@ -526,12 +704,18 @@ describe('fixture authorization and reductions', () => {
   })
 
   it('converges for one-shot, partitioned, and arrival-permuted reductions', () => {
+    const contentRevisionHash = computeContentRevisionHash(fixture(), [
+      fixtureCreated(),
+      goal('earlier-goal', 5),
+      fullTime(),
+      goal('later-goal', 20)
+    ])
     const events = [
       fixtureCreated(),
       goal('later-goal', 20),
       goal('earlier-goal', 5),
       fullTime(),
-      matchEvent({ ...proposal(), lamportTime: 30 }),
+      matchEvent({ ...proposal(reportHash, contentRevisionHash), lamportTime: 30 }),
       acceptance('home', reportHash, 40),
       acceptance('away', reportHash, 50)
     ]
@@ -539,13 +723,15 @@ describe('fixture authorization and reductions', () => {
     const partitioned = reduceFixture(
       [goal('earlier-goal', 5), acceptance('home', reportHash, 40), acceptance('away', reportHash, 50)],
       reduceFixture(
-        [fixtureCreated(), goal('later-goal', 20), fullTime(), matchEvent({ ...proposal(), lamportTime: 30 })],
+        [fixtureCreated(), goal('later-goal', 20), fullTime(),
+          matchEvent({ ...proposal(reportHash, contentRevisionHash), lamportTime: 30 })],
         emptyFixtureState(fixture())
       )
     )
     const arrivalPermuted = reduceFixture(
       [acceptance('away', reportHash, 50), goal('later-goal', 20), fixtureCreated(),
-        acceptance('home', reportHash, 40), matchEvent({ ...proposal(), lamportTime: 30 }),
+        acceptance('home', reportHash, 40),
+        matchEvent({ ...proposal(reportHash, contentRevisionHash), lamportTime: 30 }),
         fullTime(), goal('earlier-goal', 5)],
       emptyFixtureState(fixture())
     )

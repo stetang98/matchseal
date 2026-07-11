@@ -1,4 +1,9 @@
-export { canonicalBytes, canonicalizeEvents, computeFixtureConfigurationHash } from './canonical.js'
+export {
+  canonicalBytes,
+  canonicalizeEvents,
+  computeContentRevisionHash,
+  computeFixtureConfigurationHash
+} from './canonical.js'
 export {
   FixtureSchema,
   MatchEventSchema,
