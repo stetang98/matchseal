@@ -157,6 +157,26 @@ function settlementReceipt(lamportTime = 20): MatchEvent {
   })
 }
 
+function settledTimeline(content: readonly MatchEvent[]): MatchEvent[] {
+  const contentRevisionHash = computeContentRevisionHash(fixture(), content)
+  return [
+    ...content,
+    proposal(reportHash, contentRevisionHash),
+    acceptance('home'),
+    acceptance('away', reportHash, 13),
+    settlementReceipt()
+  ]
+}
+
+function reductionError(reduce: () => unknown): string {
+  try {
+    reduce()
+    return 'SUCCESS'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
 describe('fixture authorization and reductions', () => {
   it('computes the fixture configuration hash from canonical decimal-bigint bytes', () => {
     expect(computeFixtureConfigurationHash(fixture())).toBe(fixtureConfigurationHash())
@@ -408,18 +428,6 @@ describe('fixture authorization and reductions', () => {
       name: 'dispute resolution',
       targetId: 'dispute-resolution-false-15',
       events: [fixtureCreated(), fullTime(), proposal(), dispute(), disputeResolution(false)]
-    },
-    {
-      name: 'settlement receipt',
-      targetId: 'settlement-receipt-20',
-      events: [
-        fixtureCreated(),
-        fullTime(),
-        proposal(),
-        acceptance('home'),
-        acceptance('away', reportHash, 13),
-        settlementReceipt()
-      ]
     },
     {
       name: 'correction',
@@ -750,6 +758,61 @@ describe('fixture authorization and reductions', () => {
     expect(() => reduceFixture([conflicting], once)).toThrow('DUPLICATE_EVENT_ID_CONFLICT')
   })
 
+  it.each([
+    {
+      name: 'goal',
+      content: [fixtureCreated(), fullTime()],
+      laterEvent: goal('goal-after-settlement', 21)
+    },
+    {
+      name: 'correction',
+      content: [fixtureCreated(), goal('goal-settled-before-correction', 5), fullTime()],
+      laterEvent: matchEvent({
+        eventId: 'correction-after-settlement',
+        eventType: 'correction',
+        lamportTime: 21,
+        payload: { reason: 'Too late to change a settled fixture.', targetEventId: 'goal-settled-before-correction' },
+        signature: 'signature-correction-after-settlement'
+      })
+    }
+  ])('rejects a unique $name after settlement consistently across delivery shapes', ({ content, laterEvent }) => {
+    const timeline = settledTimeline(content)
+    const attempts = [
+      () => reduceFixture([...timeline, laterEvent], emptyFixtureState(fixture())),
+      () => reduceFixture([laterEvent], reduceFixture(timeline, emptyFixtureState(fixture()))),
+      () => reduceFixture([laterEvent, ...timeline.toReversed()], emptyFixtureState(fixture()))
+    ]
+
+    expect(attempts.map(reductionError)).toEqual([
+      'SETTLEMENT_FINAL',
+      'SETTLEMENT_FINAL',
+      'SETTLEMENT_FINAL'
+    ])
+  })
+
+  it('replays a retroactively ordered correction before settlement and rejects its stale receipt', () => {
+    const settledGoal = goal('goal-before-retroactive-correction', 5)
+    const timeline = settledTimeline([fixtureCreated(), settledGoal, fullTime()])
+    const retroactiveCorrection = matchEvent({
+      eventId: 'retroactive-correction-before-settlement',
+      eventType: 'correction',
+      lamportTime: 6,
+      payload: { reason: 'Goal was disallowed before settlement.', targetEventId: settledGoal.eventId },
+      signature: 'signature-retroactive-correction-before-settlement'
+    })
+    const attempts = [
+      () => reduceFixture([...timeline, retroactiveCorrection], emptyFixtureState(fixture())),
+      () => reduceFixture([retroactiveCorrection], reduceFixture(timeline, emptyFixtureState(fixture()))),
+      () => reduceFixture([retroactiveCorrection, ...timeline.toReversed()], emptyFixtureState(fixture()))
+    ]
+
+    expect(attempts.map(reductionError)).toEqual([
+      'SETTLEMENT_NOT_READY',
+      'SETTLEMENT_NOT_READY',
+      'SETTLEMENT_NOT_READY'
+    ])
+  })
+
   it('requires readiness before settlement and consumes readiness after one receipt', () => {
     expect(() => reduceFixture([
       fixtureCreated(),
@@ -767,6 +830,6 @@ describe('fixture authorization and reductions', () => {
 
     expect(settledState.settlementReceiptEventId).toBe('settlement-receipt-20')
     expect(deriveSettlementReadiness(settledState)).toEqual({ ready: false })
-    expect(() => reduceFixture([settlementReceipt(21)], settledState)).toThrow('SETTLEMENT_ALREADY_RECORDED')
+    expect(() => reduceFixture([settlementReceipt(21)], settledState)).toThrow('SETTLEMENT_FINAL')
   })
 })

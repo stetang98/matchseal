@@ -278,6 +278,10 @@ function replayFixture(fixture: Fixture, timeline: readonly MatchEvent[]): Fixtu
   let state = emptyFixtureState(fixture)
 
   for (const event of timeline) {
+    if (state.settlementReceiptEventId !== null) {
+      throw new Error('SETTLEMENT_FINAL')
+    }
+
     validateEventForRole(event, state)
     validateTransition(event, state)
 
