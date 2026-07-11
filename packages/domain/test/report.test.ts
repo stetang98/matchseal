@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildMatchReport,
+  canonicalBytes,
   canonicalizeEvents,
   computeReportHash,
   FixtureSchema,
@@ -140,7 +141,7 @@ describe('canonical match reports', () => {
     expect(() => computeReportHash(nonCanonical)).toThrow()
   })
 
-  it('orders simultaneous events by lowercased writer key and event ID', () => {
+  it('orders simultaneous events by event ID when Lamport time and writer key match', () => {
     const events = [
       goal('b', 7, 'home'),
       event({
@@ -148,12 +149,24 @@ describe('canonical match reports', () => {
         lamportTime: 7,
         payload: { minute: 7, scorer: 'Player A1', side: 'away' },
         signature: 'signature-a',
-        writerPublicKey: 'AWAY-CAPTAIN-KEY',
-        writerRole: 'awayCaptain'
+        writerPublicKey: writerKeys.referee
       })
     ]
 
     expect(canonicalizeEvents(events).map((entry) => entry.eventId)).toEqual(['a', 'b'])
+  })
+
+  it('uses only canonical ASCII event IDs and writer keys for sorting', () => {
+    expect(() => MatchEventSchema.parse({ ...event(), eventId: 'event-\u00e9' })).toThrow()
+    expect(() => MatchEventSchema.parse({ ...event(), writerPublicKey: 'referee-\u00e9' })).toThrow()
+  })
+
+  it('emits own __proto__ and integer-like keys in sorted canonical JSON order', () => {
+    const value = JSON.parse('{"__proto__":"kept","2":"two","10":"ten"}') as Record<string, string>
+
+    expect(Buffer.from(canonicalBytes(value)).toString('utf8')).toBe(
+      '{"10":"ten","2":"two","__proto__":"kept"}'
+    )
   })
 
   it('rejects unknown event types and malformed payload fields', () => {

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
 const NonEmptyStringSchema = z.string().min(1)
+// Sort fields use printable ASCII so code-unit and UTF-8 byte ordering agree.
+const CanonicalAsciiIdentifierSchema = NonEmptyStringSchema.regex(/^[\x21-\x7E]+$/, 'Expected printable ASCII')
 const NonNegativeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const MinuteSchema = z.number().int().min(0).max(130)
 const HashSchema = NonEmptyStringSchema
@@ -79,9 +81,9 @@ const DisputePayloadSchema = z.object({
 }).strict()
 
 const BaseEventSchema = z.object({
-  eventId: NonEmptyStringSchema,
+  eventId: CanonicalAsciiIdentifierSchema,
   fixtureId: NonEmptyStringSchema,
-  writerPublicKey: NonEmptyStringSchema,
+  writerPublicKey: CanonicalAsciiIdentifierSchema,
   writerRole: MatchRoleSchema,
   lamportTime: NonNegativeIntegerSchema,
   previousEventHash: HashSchema.nullable(),
