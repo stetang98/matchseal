@@ -7,6 +7,7 @@ import {
   type MatchEvent,
   type MatchEventType
 } from './events.js'
+import { signerIdentitiesEqual } from './identity.js'
 import { validateEventForRole } from './policy.js'
 
 export interface FixtureScore {
@@ -164,7 +165,13 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
 
 export function emptyFixtureState(fixture: Fixture): FixtureState {
   const parsedFixture = FixtureSchema.parse(fixture)
-  if (parsedFixture.homeCaptainPublicKey === parsedFixture.awayCaptainPublicKey) {
+  if (signerIdentitiesEqual(parsedFixture.refereePublicKey, parsedFixture.homeCaptainPublicKey)) {
+    throw new Error('REFEREE_HOME_CAPTAIN_KEYS_MUST_DIFFER')
+  }
+  if (signerIdentitiesEqual(parsedFixture.refereePublicKey, parsedFixture.awayCaptainPublicKey)) {
+    throw new Error('REFEREE_AWAY_CAPTAIN_KEYS_MUST_DIFFER')
+  }
+  if (signerIdentitiesEqual(parsedFixture.homeCaptainPublicKey, parsedFixture.awayCaptainPublicKey)) {
     throw new Error('CAPTAIN_KEYS_MUST_DIFFER')
   }
   return deriveState(parsedFixture, [], [])

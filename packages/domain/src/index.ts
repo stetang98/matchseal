@@ -14,6 +14,7 @@ export {
   type MatchEventType,
   type MatchRole
 } from './events.js'
+export { normalizeSignerIdentity, signerIdentitiesEqual } from './identity.js'
 export {
   buildMatchReport,
   computeReportHash,

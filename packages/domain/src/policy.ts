@@ -1,5 +1,6 @@
 import { MatchEventSchema, type Fixture, type MatchEvent, type MatchEventType, type MatchRole } from './events.js'
 import { computeFixtureConfigurationHash } from './canonical.js'
+import { signerIdentitiesEqual } from './identity.js'
 import type { FixtureState } from './reducer.js'
 
 const refereeOnlyEventTypes = new Set<MatchEventType>([
@@ -61,7 +62,10 @@ export function validateEventForRole(event: MatchEvent, state: FixtureState): vo
     throw new Error('FIXTURE_MISMATCH')
   }
 
-  if (parsedEvent.writerPublicKey !== configuredKeyForRole(state.fixture, parsedEvent.writerRole)) {
+  if (!signerIdentitiesEqual(
+    parsedEvent.writerPublicKey,
+    configuredKeyForRole(state.fixture, parsedEvent.writerRole)
+  )) {
     throw new Error('WRITER_KEY_MISMATCH')
   }
 

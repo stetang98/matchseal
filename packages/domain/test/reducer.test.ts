@@ -248,6 +248,30 @@ describe('fixture authorization and reductions', () => {
     expect(() => emptyFixtureState(fixture({ awayCaptainPublicKey: keys.home }))).toThrow('CAPTAIN_KEYS_MUST_DIFFER')
   })
 
+  it('rejects a referee and home captain with the same signing identity', () => {
+    expect(() => emptyFixtureState(fixture({ homeCaptainPublicKey: keys.referee })))
+      .toThrow('REFEREE_HOME_CAPTAIN_KEYS_MUST_DIFFER')
+  })
+
+  it('rejects a referee and away captain with the same signing identity', () => {
+    expect(() => emptyFixtureState(fixture({ awayCaptainPublicKey: keys.referee })))
+      .toThrow('REFEREE_AWAY_CAPTAIN_KEYS_MUST_DIFFER')
+  })
+
+  it('rejects home and away captain hex identities that differ only by prefix and case', () => {
+    expect(() => emptyFixtureState(fixture({
+      homeCaptainPublicKey: '0xA1b2',
+      awayCaptainPublicKey: 'a1B2'
+    }))).toThrow('CAPTAIN_KEYS_MUST_DIFFER')
+  })
+
+  it('allows non-hex role identities that differ by case', () => {
+    expect(() => emptyFixtureState(fixture({
+      refereePublicKey: 'Participant-Key',
+      homeCaptainPublicKey: 'participant-key'
+    }))).not.toThrow()
+  })
+
   it('does not authorize match events before a matching fixture-created event', () => {
     expect(() => reduceFixture([goal('goal-before-fixture', 1)], emptyFixtureState(fixture())))
       .toThrow('FIXTURE_NOT_CREATED')
@@ -294,6 +318,28 @@ describe('fixture authorization and reductions', () => {
     })
 
     expect(() => validateEventForRole(event, emptyFixtureState(fixture()))).toThrow('WRITER_KEY_MISMATCH')
+  })
+
+  it('accepts a writer hex identity equivalent to its configured checksummed identity', () => {
+    const configuredReferee = '0xAbCdEf0123456789aBCdef0123456789ABcDef01'
+    const configuredFixture = fixture({ refereePublicKey: configuredReferee })
+    const event = matchEvent({
+      writerPublicKey: 'abcdef0123456789abcdef0123456789abcdef01'
+    })
+    const createdState = reduceFixture(
+      [fixtureCreated(configuredFixture)],
+      emptyFixtureState(configuredFixture)
+    )
+
+    expect(() => validateEventForRole(event, createdState)).not.toThrow()
+  })
+
+  it('keeps non-hex writer identity comparison case-sensitive', () => {
+    const event = matchEvent({ writerPublicKey: 'Referee-Key' })
+
+    expect(() => validateEventForRole(event, emptyFixtureState(fixture({
+      refereePublicKey: 'referee-key'
+    })))).toThrow('WRITER_KEY_MISMATCH')
   })
 
   it('allows any configured participant to append an audit-only incident', () => {
