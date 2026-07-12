@@ -65,11 +65,16 @@ try {
   await guest.append(kickoff)
   await guest.append(goal)
   await guest.append(fullTime)
-  const hostSnapshot = await host.waitForConvergence({ eventCount: 4, timeoutMs: 15_000 })
-  const guestSnapshot = await guest.waitForConvergence({ convergenceHash: hostSnapshot.convergenceHash, timeoutMs: 15_000 })
+  const [hostSnapshot, guestSnapshot] = await Promise.all([
+    host.waitForConvergence({ eventCount: 4, peerAckCount: 2, timeoutMs: 15_000 }),
+    guest.waitForConvergence({ eventCount: 4, peerAckCount: 2, timeoutMs: 15_000 })
+  ])
   const converged = hostSnapshot.reportHash !== null &&
+    hostSnapshot.peerId !== guestSnapshot.peerId &&
     hostSnapshot.reportHash === guestSnapshot.reportHash &&
-    hostSnapshot.convergenceHash === guestSnapshot.convergenceHash
+    hostSnapshot.convergenceHash === guestSnapshot.convergenceHash &&
+    hostSnapshot.peerAckCount >= 2 && guestSnapshot.peerAckCount >= 2 &&
+    hostSnapshot.converged && guestSnapshot.converged
 
   console.log(`peer 1: ${redact(hostSnapshot.peerId)}`)
   console.log(`peer 2: ${redact(guestSnapshot.peerId)}`)
@@ -78,6 +83,8 @@ try {
   console.log(`report hash 2: ${guestSnapshot.reportHash}`)
   console.log(`convergence hash 1: ${hostSnapshot.convergenceHash}`)
   console.log(`convergence hash 2: ${guestSnapshot.convergenceHash}`)
+  console.log(`peer ack count 1: ${hostSnapshot.peerAckCount}`)
+  console.log(`peer ack count 2: ${guestSnapshot.peerAckCount}`)
   console.log(`converged: ${converged}`)
   if (!converged) process.exitCode = 1
 } catch (error) {

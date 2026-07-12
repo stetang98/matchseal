@@ -10,9 +10,11 @@ export {
 } from './crypto.js'
 export {
   InviteError,
+  AdmissionRequestSchema,
   createInvite,
   createAdmissionRequest,
   openInvite,
+  parseAdmissionRequest,
   readInvite,
   verifyAdmissionRequest,
   verifyAdmissionRequestIdentity,

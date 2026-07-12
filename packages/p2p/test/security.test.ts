@@ -45,7 +45,7 @@ describe('event authenticity', () => {
     expect(eventSigningBytes(event)).toEqual(eventSigningBytes({ ...event, signature: 'changed' }))
     expect(verifyEventSignature(event)).toBe(true)
     expect(verifyEventSignature({ ...event, eventId: 'altered' })).toBe(false)
-    expect(identity.privateKey).not.toBe(identity.publicKey)
+    expect(identity.signingMaterial).not.toBe(identity.publicKey)
   })
 })
 
@@ -74,7 +74,7 @@ describe('room invitations', () => {
     expect(opened.bootstrapKey).toBe('ab'.repeat(32))
     const publicJson = JSON.stringify(opened, (_key, value) => typeof value === 'bigint' ? value.toString(10) : value)
     expect(publicJson).not.toContain(secret.toString('hex'))
-    expect(publicJson).not.toContain(host.privateKey)
+    expect(publicJson).not.toContain(host.signingMaterial)
   })
 
   it.each([

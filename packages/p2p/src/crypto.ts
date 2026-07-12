@@ -13,14 +13,14 @@ const Base64UrlSchema = /^[A-Za-z0-9_-]+$/
 
 export interface SigningIdentity {
   readonly publicKey: string
-  readonly privateKey: string
+  readonly signingMaterial: string
 }
 
 export function createSigningIdentity(): SigningIdentity {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const pair = generateKeyPairSync('ed25519')
   return {
-    publicKey: `0x${publicKey.export({ format: 'der', type: 'spki' }).toString('hex')}`,
-    privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url')
+    publicKey: `0x${pair.publicKey.export({ format: 'der', type: 'spki' }).toString('hex')}`,
+    signingMaterial: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url')
   }
 }
 
@@ -33,14 +33,14 @@ export function signEvent(event: Omit<MatchEvent, 'signature'>, identity: Signin
   if (normalizeSignerIdentity(event.writerPublicKey) !== normalizeSignerIdentity(identity.publicKey)) {
     throw new EventSignatureError('SIGNER_KEY_MISMATCH')
   }
-  const privateKey = createPrivateKey({
-    key: Buffer.from(identity.privateKey, 'base64url'),
+  const signer = createPrivateKey({
+    key: Buffer.from(identity.signingMaterial, 'base64url'),
     format: 'der',
     type: 'pkcs8'
   })
   return MatchEventSchema.parse({
     ...event,
-    signature: sign(null, eventSigningBytes(event), privateKey).toString('base64url')
+    signature: sign(null, eventSigningBytes(event), signer).toString('base64url')
   })
 }
 
@@ -60,12 +60,12 @@ export function verifyEventSignature(event: MatchEvent): boolean {
 }
 
 export function signCanonicalValue(value: unknown, identity: SigningIdentity): string {
-  const privateKey = createPrivateKey({
-    key: Buffer.from(identity.privateKey, 'base64url'),
+  const signer = createPrivateKey({
+    key: Buffer.from(identity.signingMaterial, 'base64url'),
     format: 'der',
     type: 'pkcs8'
   })
-  return sign(null, canonicalBytes(value), privateKey).toString('base64url')
+  return sign(null, canonicalBytes(value), signer).toString('base64url')
 }
 
 export function verifyCanonicalValue(value: unknown, signature: string, publicKeyHex: string): boolean {

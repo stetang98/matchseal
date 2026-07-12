@@ -8,6 +8,7 @@ import {
   verifyCanonicalValue,
   type SigningIdentity
 } from './crypto.js'
+import { isBoundedJson } from './safe.js'
 
 const HexKeySchema = z.string().regex(/^[0-9a-f]{64}$/)
 const SerializedFixtureSchema = z.object({
@@ -156,6 +157,27 @@ export interface AdmissionRequest {
   readonly writerProof: string
 }
 
+export const AdmissionRequestSchema = z.object({
+  version: z.literal(1),
+  invitePayload: z.string().min(1).max(16_384).regex(/^[A-Za-z0-9_-]+$/),
+  inviteProof: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/),
+  nonce: z.string().min(1).max(128).regex(/^[\x21-\x7e]+$/),
+  role: MatchRoleSchema,
+  signingPublicKey: z.string().regex(/^0x[0-9a-fA-F]{88}$/),
+  writerKey: HexKeySchema,
+  writerProof: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/)
+}).strict()
+
+export function parseAdmissionRequest(value: unknown): AdmissionRequest | null {
+  if (!isBoundedJson(value)) return null
+  try {
+    const parsed = AdmissionRequestSchema.safeParse(value)
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
 function admissionClaims(request: Omit<AdmissionRequest, 'writerProof'>) {
   return {
     version: request.version,
@@ -192,14 +214,17 @@ export function createAdmissionRequest(
   return { ...unsigned, writerProof: signCanonicalValue(unsigned, identity) }
 }
 
-export function verifyAdmissionRequestIdentity(request: AdmissionRequest): boolean {
-  return verifyCanonicalValue(admissionClaims(request), request.writerProof, request.signingPublicKey)
+export function verifyAdmissionRequestIdentity(value: unknown): boolean {
+  const request = parseAdmissionRequest(value)
+  return request !== null && verifyCanonicalValue(admissionClaims(request), request.writerProof, request.signingPublicKey)
 }
 
 export function verifyAdmissionRequest(
-  request: AdmissionRequest,
+  value: unknown,
   options: OpenInviteOptions
 ): OpenedInvite {
+  const request = parseAdmissionRequest(value)
+  if (request === null) throw new InviteError('ADMISSION_FORMAT')
   const payloadBytes = Buffer.from(request.invitePayload, 'base64url')
   const expectedMac = inviteMac(payloadBytes, options.capabilitySecret)
   const expectedProof = createHmac('sha256', expectedMac)
