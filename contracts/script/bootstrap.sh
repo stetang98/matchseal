@@ -17,17 +17,28 @@ fail() {
 }
 
 cleanup() {
+  local status=$?
+
+  trap - EXIT
   if [[ -n "$lock_rows" && -f "$lock_rows" ]]; then
-    rm -f "$lock_rows"
+    if ! rm -f "$lock_rows"; then
+      printf 'bootstrap: could not remove lock parse file\n' >&2
+      status=1
+    fi
   fi
   if [[ -n "$staging" && -d "$staging" ]]; then
-    rm -rf "$staging"
+    if ! rm -rf "$staging"; then
+      printf 'bootstrap: could not remove dependency staging directory\n' >&2
+      status=1
+    fi
   fi
+  exit "$status"
 }
 trap cleanup EXIT
 
 command -v git >/dev/null 2>&1 || fail "git is required"
 command -v jq >/dev/null 2>&1 || fail "jq is required"
+command -v tar >/dev/null 2>&1 || fail "tar is required"
 [[ -f "$lock_file" ]] || fail "missing dependency lock: $lock_file"
 
 if ! lock_rows="$(mktemp "${TMPDIR:-/tmp}/matchseal-dependencies.XXXXXX")"; then
@@ -71,6 +82,22 @@ verify_checkout() {
   local actual_commit
   local head_name
   local status_output
+  local verification_root
+  local expected_tree
+  local actual_tree
+  local archive_file
+  local index_flags
+  local tree_rows
+  local index_entry
+  local index_flag
+  local tree_entry
+  local tree_header
+  local tree_path
+  local tree_mode
+  local tree_type
+  local tree_object
+  local gitlink_path
+  local gitlink_contents
 
   [[ -d "$destination" ]] || fail "$name checkout is missing"
   if ! worktree_state="$(git -C "$destination" rev-parse --is-inside-work-tree 2>/dev/null)"; then
@@ -108,6 +135,78 @@ verify_checkout() {
     fail "$name status could not be read"
   fi
   [[ -z "$status_output" ]] || fail "$name checkout has local changes"
+
+  if ! verification_root="$(mktemp -d "$staging/.verify-$name.XXXXXX")"; then
+    fail "$name verification directory could not be created"
+  fi
+  expected_tree="$verification_root/expected"
+  actual_tree="$verification_root/actual"
+  archive_file="$verification_root/locked-tree.tar"
+  index_flags="$verification_root/index-flags"
+  tree_rows="$verification_root/tree-rows"
+
+  if ! mkdir -p "$expected_tree" "$actual_tree"; then
+    fail "$name verification trees could not be created"
+  fi
+  if ! git -C "$destination" ls-files -v -z >"$index_flags"; then
+    fail "$name index flags could not be read"
+  fi
+  while IFS= read -r -d '' index_entry; do
+    index_flag="${index_entry:0:1}"
+    if [[ "$index_flag" == "S" ]]; then
+      fail "$name index contains a skip-worktree path"
+    fi
+    if [[ "$index_flag" == [[:lower:]] ]]; then
+      fail "$name index contains an assume-unchanged path"
+    fi
+  done <"$index_flags"
+
+  if ! git -C "$destination" ls-tree -r -z --full-tree "$commit" >"$tree_rows"; then
+    fail "$name locked tree could not be read"
+  fi
+  while IFS= read -r -d '' tree_entry; do
+    tree_header="${tree_entry%%$'\t'*}"
+    tree_path="${tree_entry#*$'\t'}"
+    IFS=' ' read -r tree_mode tree_type tree_object <<<"$tree_header"
+    case "$tree_mode:$tree_type" in
+      "100644:blob" | "100755:blob" | "120000:blob") ;;
+      "160000:commit")
+        gitlink_path="$destination/$tree_path"
+        if [[ -e "$gitlink_path" || -L "$gitlink_path" ]]; then
+          [[ -d "$gitlink_path" && ! -L "$gitlink_path" ]] \
+            || fail "$name gitlink is not an uninitialized directory: $tree_path"
+          if ! gitlink_contents="$(find "$gitlink_path" -mindepth 1 -print -quit)"; then
+            fail "$name gitlink contents could not be inspected: $tree_path"
+          fi
+          [[ -z "$gitlink_contents" ]] \
+            || fail "$name gitlink must remain uninitialized: $tree_path"
+        fi
+        ;;
+      *) fail "$name locked tree contains unsupported entry mode: $tree_path" ;;
+    esac
+    [[ "$tree_object" =~ ^[0-9a-f]{40,64}$ ]] \
+      || fail "$name locked tree contains an invalid object id: $tree_path"
+  done <"$tree_rows"
+
+  if ! git -C "$destination" archive --format=tar "$commit" >"$archive_file"; then
+    fail "$name locked tree archive could not be created"
+  fi
+  if ! tar -xf "$archive_file" -C "$expected_tree"; then
+    fail "$name locked tree archive could not be extracted"
+  fi
+  if ! cp -a "$destination/." "$actual_tree"; then
+    fail "$name working tree could not be copied for verification"
+  fi
+  if ! rm -rf "$actual_tree/.git"; then
+    fail "$name copied git metadata could not be removed"
+  fi
+  if ! git -c core.fileMode=true diff --no-index --no-ext-diff --quiet \
+    "$expected_tree" "$actual_tree"; then
+    fail "$name working tree bytes or modes do not match the locked commit"
+  fi
+  if ! rm -rf "$verification_root"; then
+    fail "$name verification directory could not be removed"
+  fi
 }
 
 row_count=0

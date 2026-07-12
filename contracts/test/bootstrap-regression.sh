@@ -79,6 +79,22 @@ healthy_second="$($healthy_fixture/script/bootstrap.sh 2>&1)"
   || fail "healthy idempotent bootstrap did not succeed"
 printf 'bootstrap regression: healthy verification runs=2 success_message=present\n'
 
+skip_fixture="$temporary_root/skip-worktree/contracts"
+make_fixture "$skip_fixture"
+skip_file="$skip_fixture/lib/forge-std/README.md"
+git -C "$skip_fixture/lib/forge-std" update-index --skip-worktree README.md
+printf '\nbootstrap regression mutation\n' >>"$skip_file"
+assert_failure_without_success "$skip_fixture" "$(dirname "$real_git")" \
+  "skip-worktree modified file"
+
+assume_fixture="$temporary_root/assume-unchanged/contracts"
+make_fixture "$assume_fixture"
+assume_file="$assume_fixture/lib/forge-std/README.md"
+git -C "$assume_fixture/lib/forge-std" update-index --assume-unchanged README.md
+printf '\nbootstrap regression mutation\n' >>"$assume_file"
+assert_failure_without_success "$assume_fixture" "$(dirname "$real_git")" \
+  "assume-unchanged modified file"
+
 jq_fixture="$temporary_root/jq-failure/contracts"
 make_fixture "$jq_fixture"
 jq_wrappers="$temporary_root/jq-failure/bin"
@@ -93,4 +109,4 @@ write_wrapper "$git_wrappers" jq pass "$real_jq"
 write_wrapper "$git_wrappers" git git-status "$real_git"
 assert_failure_without_success "$git_fixture" "$git_wrappers" "git status failure"
 
-printf 'bootstrap regression: healthy idempotency, jq failure, and git status failure passed\n'
+printf 'bootstrap regression: healthy idempotency, index flag rejection, jq failure, and git status failure passed\n'
