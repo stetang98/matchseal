@@ -44,7 +44,16 @@ describe('desktop window policy', () => {
 
     installPermissionPolicy(session)
 
-    expect(session.setPermissionRequestHandler.mock.calls[0]?.[0]()).toBe(false)
+    const requestHandler = session.setPermissionRequestHandler.mock.calls[0]?.[0] as (
+      webContents: unknown,
+      permission: string,
+      callback: (allowed: boolean) => void
+    ) => void
+    const callback = vi.fn()
+
+    expect(requestHandler({}, 'media', callback)).toBeUndefined()
+    expect(callback).toHaveBeenCalledOnce()
+    expect(callback).toHaveBeenCalledWith(false)
     expect(session.setPermissionCheckHandler.mock.calls[0]?.[0]()).toBe(false)
   })
 

@@ -24,12 +24,18 @@ export function developmentRendererUrl(value: string): string {
 }
 
 export interface PermissionSessionFacade {
-  setPermissionRequestHandler(handler: () => boolean): void
+  setPermissionRequestHandler(handler: (
+    webContents: unknown,
+    permission: string,
+    callback: (allowed: boolean) => void
+  ) => void): void
   setPermissionCheckHandler(handler: () => boolean): void
 }
 
 export function installPermissionPolicy(session: PermissionSessionFacade): void {
-  session.setPermissionRequestHandler(() => false)
+  session.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false)
+  })
   session.setPermissionCheckHandler(() => false)
 }
 

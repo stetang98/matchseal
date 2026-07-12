@@ -9,14 +9,17 @@ function harness() {
     handle: vi.fn((channel: string, handler: (event: FakeEvent, payload: unknown) => Promise<unknown>) => handlers.set(channel, handler)),
     removeHandler: vi.fn((channel: string) => handlers.delete(channel))
   }
-  const destructionListeners: Array<() => void> = []
+  const destructionListeners = new Set<() => void>()
   const mainFrame = { routingId: 1 }
   const sender = {
     id: 7,
     mainFrame,
     isDestroyed: () => false,
     send: vi.fn(),
-    once: vi.fn((_name: string, listener: () => void) => destructionListeners.push(listener))
+    once: vi.fn((_name: string, listener: () => void) => destructionListeners.add(listener)),
+    removeListener: vi.fn((_name: string, listener: () => void) => {
+      destructionListeners.delete(listener)
+    })
   }
   const event: FakeEvent = { sender, senderFrame: mainFrame }
   return { handlers, ipcMain, event, sender, destructionListeners, mainFrame }
@@ -26,6 +29,7 @@ interface FakeEvent {
   readonly sender: {
     readonly id: number
     readonly mainFrame: { readonly routingId: number }
+    removeListener(name: 'destroyed', listener: () => void): void
   }
   readonly senderFrame: { readonly routingId: number } | null
 }
@@ -91,20 +95,81 @@ describe('main IPC', () => {
     expect(api.getSnapshot).not.toHaveBeenCalled()
   })
 
-  it('removes main subscribers when webContents is destroyed and supports explicit release', async () => {
+  it('issues unique lease IDs while sharing one backing subscription until the final release', async () => {
     const test = harness()
+    let publish: ((event: Parameters<ReturnType<typeof services>['subscribe']>[0]) => void) | undefined
     const unsubscribe = vi.fn()
     const api = services()
-    api.subscribe.mockReturnValue(unsubscribe)
+    api.subscribe.mockImplementation((callback) => {
+      publish = callback
+      return unsubscribe
+    })
     registerMatchSealIpc(test.ipcMain, test.sender as never, api)
 
-    const response = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
-    expect(response).toEqual({ ok: true, value: { subscriptionId: 'subscription-1' } })
-    expect(test.destructionListeners).toHaveLength(1)
+    const first = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
+    const second = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
+    expect(first).toEqual({ ok: true, value: { subscriptionId: 'subscription-1' } })
+    expect(second).toEqual({ ok: true, value: { subscriptionId: 'subscription-2' } })
+    expect(api.subscribe).toHaveBeenCalledOnce()
+    expect(test.destructionListeners.size).toBe(1)
+
+    publish?.({ type: 'readiness', fixtureId: 'fixture-1', status: 'ready' })
+    expect(test.sender.send).toHaveBeenCalledOnce()
 
     const released = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-1' })
     expect(released).toEqual({ ok: true, value: { released: true } })
-    test.destructionListeners[0]?.()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    expect(test.destructionListeners.size).toBe(1)
+
+    publish?.({ type: 'readiness', fixtureId: 'fixture-1', status: 'ready' })
+    expect(test.sender.send).toHaveBeenCalledTimes(2)
+
+    const unknownRelease = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-999' })
+    expect(unknownRelease).toEqual({ ok: true, value: { released: true } })
+    expect(unsubscribe).not.toHaveBeenCalled()
+
+    const repeatedFirstRelease = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-1' })
+    expect(repeatedFirstRelease).toEqual({ ok: true, value: { released: true } })
+    expect(unsubscribe).not.toHaveBeenCalled()
+
+    const finalRelease = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-2' })
+    expect(finalRelease).toEqual({ ok: true, value: { released: true } })
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(test.destructionListeners.size).toBe(0)
+
+    publish?.({ type: 'readiness', fixtureId: 'fixture-1', status: 'ready' })
+    expect(test.sender.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases all leases on destruction exactly once and keeps later releases idempotent', async () => {
+    const test = harness()
+    let publish: ((event: Parameters<ReturnType<typeof services>['subscribe']>[0]) => void) | undefined
+    const unsubscribe = vi.fn()
+    const api = services()
+    api.subscribe.mockImplementation((callback) => {
+      publish = callback
+      return unsubscribe
+    })
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+
+    const first = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
+    const second = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
+    expect(first).toEqual({ ok: true, value: { subscriptionId: 'subscription-1' } })
+    expect(second).toEqual({ ok: true, value: { subscriptionId: 'subscription-2' } })
+    const [destroyed] = [...test.destructionListeners]
+
+    destroyed?.()
+    destroyed?.()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(test.destructionListeners.size).toBe(0)
+
+    publish?.({ type: 'readiness', fixtureId: 'fixture-1', status: 'ready' })
+    expect(test.sender.send).not.toHaveBeenCalled()
+
+    const released = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-1' })
+    const releasedAgain = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-2' })
+    expect(released).toEqual({ ok: true, value: { released: true } })
+    expect(releasedAgain).toEqual({ ok: true, value: { released: true } })
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
 

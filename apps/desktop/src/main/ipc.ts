@@ -16,6 +16,7 @@ export interface WebContentsFacade {
   isDestroyed(): boolean
   send(channel: string, payload: RendererEvent): void
   once(name: 'destroyed', listener: () => void): void
+  removeListener(name: 'destroyed', listener: () => void): void
 }
 
 interface IpcEventFacade {
@@ -90,7 +91,11 @@ export function registerMatchSealIpc(
     })
   }
 
-  const subscriptions = new Map<string, () => void>()
+  let subscription: {
+    readonly leases: Set<string>
+    release(leaseId: string): void
+    releaseAll(): void
+  } | null = null
   let sequence = 0
   ipcMain.handle(IPC_CHANNELS.subscribe, async (event, payload) => {
     if (!isTrustedSender(event, trustedSender)) {
@@ -99,21 +104,36 @@ export function registerMatchSealIpc(
     try {
       parseIpcRequest(IPC_CHANNELS.subscribe, payload)
       const subscriptionId = `subscription-${++sequence}`
-      let active = true
-      const unsubscribeService = services.subscribe((message) => {
-        const parsed = RendererEventSchema.safeParse(message)
-        if (active && parsed.success && !event.sender.isDestroyed()) {
-          event.sender.send(IPC_CHANNELS.event, parsed.data)
+
+      if (subscription === null) {
+        const leases = new Set<string>()
+        let active = true
+        const releaseAll = (): void => {
+          if (!active) return
+          active = false
+          trustedSender.removeListener('destroyed', releaseAll)
+          unsubscribeService()
+          leases.clear()
+          subscription = null
         }
-      })
-      const unsubscribe = (): void => {
-        if (!active) return
-        active = false
-        unsubscribeService()
-        subscriptions.delete(subscriptionId)
+        const unsubscribeService = services.subscribe((message) => {
+          const parsed = RendererEventSchema.safeParse(message)
+          if (active && parsed.success && !trustedSender.isDestroyed()) {
+            trustedSender.send(IPC_CHANNELS.event, parsed.data)
+          }
+        })
+        subscription = {
+          leases,
+          release(leaseId: string): void {
+            if (!active || !leases.delete(leaseId)) return
+            if (leases.size === 0) releaseAll()
+          },
+          releaseAll
+        }
+        trustedSender.once('destroyed', releaseAll)
       }
-      subscriptions.set(subscriptionId, unsubscribe)
-      event.sender.once('destroyed', unsubscribe)
+
+      subscription.leases.add(subscriptionId)
       return { ok: true, value: { subscriptionId } }
     } catch (error) {
       return { ok: false, error: sanitizeError(error) }
@@ -126,7 +146,7 @@ export function registerMatchSealIpc(
     }
     try {
       const parsed = parseIpcRequest(IPC_CHANNELS.releaseSubscription, payload)
-      subscriptions.get(parsed.subscriptionId)?.()
+      subscription?.release(parsed.subscriptionId)
       return { ok: true, value: { released: true } }
     } catch (error) {
       return { ok: false, error: sanitizeError(error) }
@@ -134,7 +154,7 @@ export function registerMatchSealIpc(
   })
 
   return () => {
-    for (const unsubscribe of subscriptions.values()) unsubscribe()
+    subscription?.releaseAll()
     for (const channel of [...channels, IPC_CHANNELS.subscribe, IPC_CHANNELS.releaseSubscription]) {
       ipcMain.removeHandler(channel)
     }
