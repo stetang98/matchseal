@@ -284,18 +284,53 @@ describe('chain-time admission boundaries', () => {
     await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'ACTION_NOT_ALLOWED' })
     expect(run.send).not.toHaveBeenCalled()
   })
+
+  it('persists terminal no-broadcast state when the action window closes after journal admission and requote', async () => {
+    const journal = new Journal()
+    const run = await subject({ journal, times: [baseTime + 99n, baseTime + 100n] })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'ACTION_NOT_ALLOWED' })
+    expect(run.send).not.toHaveBeenCalled()
+    expect([...journal.records.values()][0]).toMatchObject({ state: 'unknown' })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
+    expect(run.send).not.toHaveBeenCalled()
+  })
+
+  it('persists terminal no-broadcast state when vault state changes after journal admission and requote', async () => {
+    const journal = new Journal()
+    const run = await subject({ journal, times: [baseTime + 99n, baseTime + 99n] })
+    let funded = false
+    const baseRead = vi.mocked(run.reader.readContract).getMockImplementation()
+    if (baseRead === undefined) throw new Error('missing read mock')
+    vi.mocked(run.reader.readContract).mockImplementation(async (request) => {
+      if (request.functionName === 'funded') return funded
+      return baseRead(request)
+    })
+    let quoteCount = 0
+    vi.mocked(run.account.quoteSendTransaction).mockImplementation(async () => {
+      quoteCount += 1
+      if (quoteCount === 2) funded = true
+      return { fee: 21_000n }
+    })
+
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'ACTION_NOT_ALLOWED' })
+    expect(run.send).not.toHaveBeenCalled()
+    expect(quoteCount).toBe(2)
+    expect([...journal.records.values()][0]).toMatchObject({ state: 'unknown' })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
+  })
 })
 
 describe('receipt identity and captain validation', () => {
   it.each([
-    ['0x' + '00'.repeat(32), { transactionHash: H.tx, status: 1 }, { transactionHash: H.tx, status: 'success' }],
+    ['0x' + '00'.repeat(32), { hash: H.tx, status: 1 }, { transactionHash: H.tx, status: 'success' }],
     [H.tx, { status: 1 }, { transactionHash: H.tx, status: 'success' }],
-    [H.tx, { transactionHash: H.second, status: 1 }, { transactionHash: H.tx, status: 'success' }],
-    [H.tx, { transactionHash: '0x12', status: 1 }, { transactionHash: H.tx, status: 'success' }],
-    [H.tx, { transactionHash: H.tx, status: 1 }, { status: 'success' }],
-    [H.tx, { transactionHash: H.tx, status: 1 }, { transactionHash: H.second, status: 'success' }],
-    [H.tx, { transactionHash: H.tx, status: 1 }, { transactionHash: ZERO, status: 'success' }],
-    [H.tx, { transactionHash: H.tx, status: 'success' }, { transactionHash: H.tx, status: 'success' }]
+    [H.tx, { transactionHash: H.tx, status: 1 }, { transactionHash: H.tx, status: 'success' }],
+    [H.tx, { hash: H.second, status: 1 }, { transactionHash: H.tx, status: 'success' }],
+    [H.tx, { hash: '0x12', status: 1 }, { transactionHash: H.tx, status: 'success' }],
+    [H.tx, { hash: H.tx, status: 1 }, { status: 'success' }],
+    [H.tx, { hash: H.tx, status: 1 }, { transactionHash: H.second, status: 'success' }],
+    [H.tx, { hash: H.tx, status: 1 }, { transactionHash: ZERO, status: 'success' }],
+    [H.tx, { hash: H.tx, status: 'success' }, { transactionHash: H.tx, status: 'success' }]
   ])('rejects invalid receipt identity/status %#', async (requested, wdkReceipt, publicReceipt) => {
     const run = await subject({ wdkReceipt, publicReceipt })
     await expect(run.wallet.waitForReceipt(requested as Hex)).rejects.toMatchObject({ code: 'RECEIPT_MISMATCH' })

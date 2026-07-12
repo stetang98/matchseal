@@ -4,7 +4,7 @@ import { encodeFunctionData, getAddress, keccak256, type Address, type Hex } fro
 import { WalletError, walletError } from './errors.js'
 import { assertVaultConfiguration, endpointHost, validateWalletConfig } from './network.js'
 import { productionDependencies, isHexSignature } from './wdk.js'
-import { actionId, encodeVaultAction, type EncodedVaultAction } from './vault.js'
+import { actionId, encodeVaultAction, snapshotVaultAction, type EncodedVaultAction } from './vault.js'
 import type {
   ActionJournal,
   ActionJournalRecord,
@@ -204,21 +204,21 @@ export class MatchSealWallet {
 
   async estimateVaultAction(action: VaultAction): Promise<ActionQuote> {
     this.#assertOpen()
-    const encoded = encodeVaultAction(action, this.#config)
-    await assertVaultConfiguration(this.#reader, this.#config)
-    this.#assertActionRole(action)
-    await this.#assertActionAllowed(action)
+    const snapshot = snapshotVaultAction(action)
+    const encoded = encodeVaultAction(snapshot, this.#config)
+    await this.#assertActionReady(snapshot)
     return this.#quote(actionId(this.#address, this.#config, encoded), encoded)
   }
 
   async sendVaultAction(action: VaultAction): Promise<ActionState> {
     this.#assertOpen()
     const journal = this.#journal()
-    const encoded = encodeVaultAction(action, this.#config)
+    const snapshot = snapshotVaultAction(action)
+    const encoded = encodeVaultAction(snapshot, this.#config)
     const id = actionId(this.#address, this.#config, encoded)
     const active = this.#inFlight.get(id)
     if (active !== undefined) return active
-    const operation = this.#sendOrReconcile(journal, id, action, encoded)
+    const operation = this.#sendOrReconcile(journal, id, snapshot, encoded)
       .finally(() => this.#inFlight.delete(id))
     this.#inFlight.set(id, operation)
     return operation
@@ -244,9 +244,9 @@ export class MatchSealWallet {
       throw walletError('RECONCILIATION_REQUIRED')
     }
     if (wdkReceipt === null || publicReceipt === null) throw walletError('TRANSACTION_PENDING')
-    if (!validTransactionHash(wdkReceipt.transactionHash) ||
+    if (!validTransactionHash(wdkReceipt.hash) ||
         !validTransactionHash(publicReceipt.transactionHash) ||
-        wdkReceipt.transactionHash.toLowerCase() !== hash.toLowerCase() ||
+        wdkReceipt.hash.toLowerCase() !== hash.toLowerCase() ||
         publicReceipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
       throw walletError('RECEIPT_MISMATCH')
     }
@@ -265,7 +265,8 @@ export class MatchSealWallet {
   async reconcileVaultAction(action: VaultAction): Promise<ActionState> {
     this.#assertOpen()
     const journal = this.#journal()
-    const encoded = encodeVaultAction(action, this.#config)
+    const snapshot = snapshotVaultAction(action)
+    const encoded = encodeVaultAction(snapshot, this.#config)
     const id = actionId(this.#address, this.#config, encoded)
     const record = await this.#loadJournal(journal, id, encoded)
     if (record === null) return { actionId: id, state: 'unknown' }
@@ -350,9 +351,7 @@ export class MatchSealWallet {
     action: VaultAction,
     encoded: EncodedVaultAction
   ): Promise<ActionState> {
-    await assertVaultConfiguration(this.#reader, this.#config)
-    this.#assertActionRole(action)
-    await this.#assertActionAllowed(action)
+    await this.#assertActionReady(action)
     await this.#quote(id, encoded)
 
     let pendingNonce: bigint
@@ -362,9 +361,6 @@ export class MatchSealWallet {
       throw walletError('RPC_FAILED')
     }
 
-    await assertVaultConfiguration(this.#reader, this.#config)
-    this.#assertActionRole(action)
-    await this.#assertActionAllowed(action)
     const quote = await this.#quote(id, encoded)
     const transaction = this.#transaction(encoded, quote.feeRate)
     const timestamp = this.#dependencies.now()
@@ -392,6 +388,7 @@ export class MatchSealWallet {
     if (!admission.inserted) return this.#stateFromRecord(journal, admission.record)
 
     try {
+      await this.#assertActionReady(action)
       const result = await this.#account.sendTransaction(transaction)
       if (!validTransactionHash(result.hash)) throw new Error('INVALID_WDK_TRANSACTION_RESULT')
       await this.#updateJournal(journal, id, 'submitted', result.hash)
@@ -399,6 +396,11 @@ export class MatchSealWallet {
       return { actionId: id, hash: result.hash, state: 'submitted' }
     } catch (error) {
       if (error instanceof WalletError && error.code === 'JOURNAL_FAILED') throw error
+      if (error instanceof WalletError && ['ACTION_NOT_ALLOWED', 'NETWORK_MISMATCH', 'VAULT_CODE_MISMATCH',
+        'VAULT_CONFIG_MISMATCH', 'RPC_FAILED', 'CAPTAIN_MISMATCH'].includes(error.code)) {
+        await this.#updateJournal(journal, id, 'unknown')
+        throw error
+      }
       const knownHash = extractedHash(error)
       if (knownHash !== undefined) {
         await this.#updateJournal(journal, id, 'submitted', knownHash)
@@ -408,6 +410,12 @@ export class MatchSealWallet {
       await this.#updateJournal(journal, id, 'unknown')
       throw walletError('BROADCAST_UNKNOWN')
     }
+  }
+
+  async #assertActionReady(action: VaultAction): Promise<void> {
+    await assertVaultConfiguration(this.#reader, this.#config)
+    this.#assertActionRole(action)
+    await this.#assertActionAllowed(action)
   }
 
   async #loadJournal(

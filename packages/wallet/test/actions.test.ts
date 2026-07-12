@@ -3,6 +3,8 @@ import { keccak256, type Address, type Hex } from 'viem'
 
 import {
   MatchSealWallet,
+  actionId,
+  encodeVaultAction,
   type ActionJournal,
   type ActionJournalRecord,
   type MatchSealWalletConfig,
@@ -35,6 +37,12 @@ const hash = {
 
 const code = '0x6001' as Hex
 const now = 2_000_000_000n
+
+function deferred<T>() {
+  let resolve: ((value: T) => void) | undefined
+  const promise = new Promise<T>((innerResolve) => { resolve = innerResolve })
+  return { promise, resolve: (value: T) => resolve?.(value) }
+}
 
 function config(overrides: Partial<MatchSealWalletConfig> = {}): MatchSealWalletConfig {
   return {
@@ -244,6 +252,40 @@ describe('quotes and sends through WDK', () => {
       expect.objectContaining({ hash: hash.transaction })
     ])
   })
+
+  it('uses only a frozen action snapshot across quote, journal, and deferred send', async () => {
+    const gate = deferred<{ readonly hash: Hex; readonly fee: bigint }>()
+    const action = {
+      kind: 'settle',
+      homeApproval: { reportHash: hash.report, nonce: 4n, deadline: now + 1_800n, signature: `0x${'66'.repeat(65)}` as Hex },
+      awayApproval: { reportHash: hash.report, nonce: 4n, deadline: now + 1_800n, signature: `0x${'77'.repeat(65)}` as Hex }
+    } as VaultAction & {
+      kind: string
+      homeApproval: { reportHash: Hex; nonce: bigint; deadline: bigint; signature: Hex }
+      awayApproval: { reportHash: Hex; nonce: bigint; deadline: bigint; signature: Hex }
+    }
+    const expectedEncoded = encodeVaultAction(action, config())
+    const expectedId = actionId(address.account, config(), expectedEncoded)
+    const { subject, send, journal } = await setup({
+      send: () => gate.promise,
+      reads: { funded: true, proposedReportHash: hash.report }
+    })
+
+    const pending = subject.sendVaultAction(action)
+    action.kind = 'refund'
+    action.homeApproval.reportHash = hash.evidence
+    action.homeApproval.deadline = now - 1n
+    action.awayApproval.nonce = 99n
+
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    gate.resolve({ hash: hash.transaction, fee: 21_000n })
+    await expect(pending).resolves.toMatchObject({ hash: hash.transaction, state: 'submitted' })
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      to: address.vault,
+      data: expectedEncoded.mode === 'transaction' ? expectedEncoded.data : expect.any(String)
+    })
+    expect([...((journal as DurableJournal).records.values())][0]).toMatchObject({ actionId: expectedId })
+  })
 })
 
 describe('unknown broadcast and reconciliation', () => {
@@ -298,7 +340,7 @@ describe('receipt validation', () => {
     await expect(pending.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'TRANSACTION_PENDING' })
 
     const reverted = await setup({
-      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 0 }),
+      wdkReceipt: async () => ({ hash: hash.transaction, status: 0 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'reverted' })
     })
     await expect(reverted.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'TRANSACTION_REVERTED' })
@@ -306,13 +348,13 @@ describe('receipt validation', () => {
 
   it('requires matching successful WDK and independent Sepolia receipts', async () => {
     const mismatch = await setup({
-      wdkReceipt: async () => ({ transactionHash: hash.secondTransaction, status: 1 }),
+      wdkReceipt: async () => ({ hash: hash.secondTransaction, status: 1 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'success' })
     })
     await expect(mismatch.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'RECEIPT_MISMATCH' })
 
     const success = await setup({
-      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 1 }),
+      wdkReceipt: async () => ({ hash: hash.transaction, status: 1 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'success' })
     })
     await expect(success.subject.waitForReceipt(hash.transaction)).resolves.toMatchObject({
@@ -323,7 +365,7 @@ describe('receipt validation', () => {
 
   it('does not report success when the independent RPC drops', async () => {
     const dropped = await setup({
-      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 1 }),
+      wdkReceipt: async () => ({ hash: hash.transaction, status: 1 }),
       publicReceipt: async () => { throw new Error('rpc dropped') }
     })
     await expect(dropped.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({

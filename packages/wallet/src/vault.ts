@@ -3,7 +3,7 @@ import { encodeFunctionData, keccak256, toHex, type Hex } from 'viem'
 import vaultArtifact from './generated/MatchVault.json' with { type: 'json' }
 import { walletError } from './errors.js'
 import { requireHash } from './network.js'
-import type { MatchSealWalletConfig, VaultAction, WdkTransaction } from './types.js'
+import type { MatchSealWalletConfig, VaultAction, VaultApproval, WdkTransaction } from './types.js'
 
 const MAX_UINT256 = (2n ** 256n) - 1n
 
@@ -11,12 +11,26 @@ export type EncodedVaultAction =
   | { readonly mode: 'approve'; readonly amount: bigint }
   | ({ readonly mode: 'transaction' } & WdkTransaction)
 
-function assertExactShape(action: VaultAction, names: readonly string[]): void {
-  const actual = Object.keys(action).sort()
-  const expected = ['kind', ...names].sort()
-  if (actual.length !== expected.length || actual.some((name, index) => name !== expected[index])) {
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value
+  for (const nested of Object.values(value as Record<string, unknown>)) deepFreeze(nested)
+  return Object.freeze(value)
+}
+
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) throw walletError('INVALID_ACTION')
+}
+
+function assertExactKeys(value: Record<string, unknown>, expected: readonly string[]): void {
+  const actual = Object.keys(value).sort()
+  const sortedExpected = [...expected].sort()
+  if (actual.length !== sortedExpected.length || actual.some((name, index) => name !== sortedExpected[index])) {
     throw walletError('INVALID_ACTION')
   }
+}
+
+function assertExactShape(action: VaultAction, names: readonly string[]): void {
+  assertExactKeys(action as unknown as Record<string, unknown>, ['kind', ...names])
 }
 
 function approvalTuple(value: VaultAction extends never ? never : {
@@ -31,6 +45,51 @@ function approvalTuple(value: VaultAction extends never ? never : {
     throw walletError('INVALID_ACTION')
   }
   return [value.reportHash, value.nonce, value.deadline, value.signature]
+}
+
+function cloneApproval(value: unknown): VaultApproval {
+  assertRecord(value)
+  assertExactKeys(value, ['reportHash', 'nonce', 'deadline', 'signature'])
+  const [reportHash, nonce, deadline, signature] = approvalTuple(value as unknown as VaultApproval)
+  return deepFreeze({ reportHash, nonce, deadline, signature })
+}
+
+export function snapshotVaultAction(action: VaultAction): VaultAction {
+  assertRecord(action)
+  if (typeof action.kind !== 'string') throw walletError('INVALID_ACTION')
+  switch (action.kind) {
+    case 'approveFunding':
+      assertExactShape(action, ['amount'])
+      if (typeof action.amount !== 'bigint') throw walletError('INVALID_UNITS')
+      return deepFreeze({ kind: action.kind, amount: action.amount })
+    case 'fund':
+    case 'refund':
+    case 'finalizeDisputeTimeout':
+      assertExactShape(action, [])
+      return deepFreeze({ kind: action.kind })
+    case 'proposeReport':
+      assertExactShape(action, ['reportHash'])
+      requireHash(action.reportHash)
+      return deepFreeze({ kind: action.kind, reportHash: action.reportHash })
+    case 'settle':
+      assertExactShape(action, ['homeApproval', 'awayApproval'])
+      return deepFreeze({
+        kind: action.kind,
+        homeApproval: cloneApproval(action.homeApproval),
+        awayApproval: cloneApproval(action.awayApproval)
+      })
+    case 'openDispute':
+      assertExactShape(action, ['reasonHash'])
+      requireHash(action.reasonHash)
+      return deepFreeze({ kind: action.kind, reasonHash: action.reasonHash })
+    case 'resolveDispute':
+      assertExactShape(action, ['outcome', 'reasonHash'])
+      requireHash(action.reasonHash)
+      if (!['PAY_REFEREE', 'REFUND_ORGANIZER'].includes(action.outcome)) throw walletError('INVALID_ACTION')
+      return deepFreeze({ kind: action.kind, outcome: action.outcome, reasonHash: action.reasonHash })
+    default:
+      throw walletError('INVALID_ACTION')
+  }
 }
 
 export function encodeVaultAction(action: VaultAction, config: MatchSealWalletConfig): EncodedVaultAction {
@@ -61,7 +120,7 @@ export function encodeVaultAction(action: VaultAction, config: MatchSealWalletCo
     case 'settle':
       assertExactShape(action, ['homeApproval', 'awayApproval'])
       functionName = action.kind
-      args = [approvalTuple(action.homeApproval), approvalTuple(action.awayApproval)]
+      args = [approvalTuple(cloneApproval(action.homeApproval)), approvalTuple(cloneApproval(action.awayApproval))]
       break
     case 'openDispute':
       assertExactShape(action, ['reasonHash'])

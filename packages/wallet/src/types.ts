@@ -37,7 +37,7 @@ export interface WdkResult {
 }
 
 export interface WdkReceipt {
-  readonly transactionHash?: string
+  readonly hash?: Hex
   readonly status?: number | bigint | string | null
 }
 
