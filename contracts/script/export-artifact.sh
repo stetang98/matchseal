@@ -6,7 +6,7 @@ output="$contracts_dir/../packages/wallet/src/generated/MatchVault.json"
 temporary="$output.tmp"
 
 cd "$contracts_dir"
-forge build >/dev/null
+"$contracts_dir/script/build.sh" --force >/dev/null
 mkdir -p "$(dirname "$output")"
 jq -S '{abi: .abi, bytecode: .bytecode.object}' \
   out/MatchVault.sol/MatchVault.json > "$temporary"

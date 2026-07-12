@@ -23,6 +23,7 @@ contract MatchVault is EIP712, ReentrancyGuard {
     error InvalidConfigHash();
     error InvalidFee();
     error InvalidDeadline();
+    error InvalidResolutionDeadline();
     error Unauthorized();
     error InvalidState();
     error InvalidReportHash();
@@ -33,6 +34,8 @@ contract MatchVault is EIP712, ReentrancyGuard {
     error SignatureExpired();
     error DisputeWindowOpen();
     error DisputeWindowClosed();
+    error ResolutionWindowOpen();
+    error ResolutionWindowClosed();
     error ExactTransferMismatch();
 
     event Funded(bytes32 indexed fixtureId, address indexed organizer, uint256 amount);
@@ -60,11 +63,21 @@ contract MatchVault is EIP712, ReentrancyGuard {
         address destination,
         uint256 amount
     );
+    event DisputeTimeoutRefunded(
+        bytes32 indexed fixtureId,
+        bytes32 indexed reportHash,
+        bytes32 indexed reasonHash,
+        address caller,
+        address organizer,
+        uint256 amount
+    );
 
     bytes32 public constant ACCEPT_REPORT_ACTION = keccak256("ACCEPT_REPORT");
     bytes32 public constant MATCH_APPROVAL_TYPEHASH = keccak256(
         "MatchApproval(bytes32 fixtureId,bytes32 reportHash,bytes32 action,uint256 nonce,uint256 deadline)"
     );
+    bytes32 public constant DISPUTE_RESOLUTION_TIMEOUT_REFUND =
+        keccak256("DISPUTE_RESOLUTION_TIMEOUT_REFUND");
 
     IERC20 public immutable token;
     address public immutable organizer;
@@ -75,6 +88,7 @@ contract MatchVault is EIP712, ReentrancyGuard {
     bytes32 public immutable fixtureConfigHash;
     uint256 public immutable fee;
     uint256 public immutable disputeDeadline;
+    uint256 public immutable resolutionDeadline;
 
     bytes32 public proposedReportHash;
     bool public funded;
@@ -92,7 +106,8 @@ contract MatchVault is EIP712, ReentrancyGuard {
         bytes32 fixtureId_,
         bytes32 fixtureConfigHash_,
         uint256 fee_,
-        uint256 disputeDeadline_
+        uint256 disputeDeadline_,
+        uint256 resolutionDeadline_
     ) EIP712("MatchSeal MatchVault", "1") {
         if (
             token_ == address(0) || organizer_ == address(0) || referee_ == address(0)
@@ -107,6 +122,7 @@ contract MatchVault is EIP712, ReentrancyGuard {
         if (fixtureConfigHash_ == bytes32(0)) revert InvalidConfigHash();
         if (fee_ == 0) revert InvalidFee();
         if (disputeDeadline_ <= block.timestamp) revert InvalidDeadline();
+        if (resolutionDeadline_ <= disputeDeadline_) revert InvalidResolutionDeadline();
 
         token = IERC20(token_);
         organizer = organizer_;
@@ -117,6 +133,7 @@ contract MatchVault is EIP712, ReentrancyGuard {
         fixtureConfigHash = fixtureConfigHash_;
         fee = fee_;
         disputeDeadline = disputeDeadline_;
+        resolutionDeadline = resolutionDeadline_;
     }
 
     function fund() external nonReentrant {
@@ -192,6 +209,7 @@ contract MatchVault is EIP712, ReentrancyGuard {
         if (msg.sender != organizer) revert Unauthorized();
         if (!funded || !disputed || settled || refunded) revert InvalidState();
         if (block.timestamp < disputeDeadline) revert DisputeWindowOpen();
+        if (block.timestamp >= resolutionDeadline) revert ResolutionWindowClosed();
         if (reasonHash == bytes32(0)) revert InvalidReasonHash();
 
         address destination = payReferee ? referee : organizer;
@@ -204,6 +222,23 @@ contract MatchVault is EIP712, ReentrancyGuard {
         );
         if (payReferee) emit Settled(fixtureId, proposedReportHash, referee, fee);
         else emit Refunded(fixtureId, organizer, fee);
+    }
+
+    function finalizeDisputeTimeout() external nonReentrant {
+        if (!funded || !disputed || settled || refunded) revert InvalidState();
+        if (block.timestamp < resolutionDeadline) revert ResolutionWindowOpen();
+
+        refunded = true;
+        _transferExact(organizer);
+        emit DisputeTimeoutRefunded(
+            fixtureId,
+            proposedReportHash,
+            DISPUTE_RESOLUTION_TIMEOUT_REFUND,
+            msg.sender,
+            organizer,
+            fee
+        );
+        emit Refunded(fixtureId, organizer, fee);
     }
 
     function refund() external nonReentrant {

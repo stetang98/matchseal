@@ -32,12 +32,21 @@ contract MatchVaultTest is Test {
         address destination,
         uint256 amount
     );
+    event DisputeTimeoutRefunded(
+        bytes32 indexed fixtureId,
+        bytes32 indexed reportHash,
+        bytes32 indexed reasonHash,
+        address caller,
+        address organizer,
+        uint256 amount
+    );
 
     bytes32 internal constant FIXTURE_ID = keccak256("fixture");
     bytes32 internal constant CONFIG_HASH = keccak256("config");
     bytes32 internal constant REPORT_HASH = keccak256("report");
     bytes32 internal constant OTHER_REPORT_HASH = keccak256("other report");
     bytes32 internal constant REASON_HASH = keccak256("reason");
+    bytes32 internal constant TIMEOUT_REASON_HASH = keccak256("DISPUTE_RESOLUTION_TIMEOUT_REFUND");
     bytes32 internal constant ACCEPT_REPORT = keccak256("ACCEPT_REPORT");
     bytes32 internal constant DOMAIN_TYPEHASH = keccak256(
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
@@ -76,6 +85,7 @@ contract MatchVaultTest is Test {
         assertEq(vault.fixtureConfigHash(), CONFIG_HASH);
         assertEq(vault.fee(), FEE);
         assertEq(vault.disputeDeadline(), block.timestamp + 7 days);
+        assertEq(vault.resolutionDeadline(), block.timestamp + 14 days);
     }
 
     function testFuzz_constructorRejectsZeroAddresses(uint8 index) public {
@@ -93,7 +103,8 @@ contract MatchVaultTest is Test {
             FIXTURE_ID,
             CONFIG_HASH,
             FEE,
-            block.timestamp + 1
+            block.timestamp + 1,
+            block.timestamp + 2
         );
     }
 
@@ -116,7 +127,8 @@ contract MatchVaultTest is Test {
             FIXTURE_ID,
             CONFIG_HASH,
             FEE,
-            block.timestamp + 1
+            block.timestamp + 1,
+            block.timestamp + 2
         );
     }
 
@@ -138,6 +150,12 @@ contract MatchVaultTest is Test {
     function test_constructorRejectsDeadlineNotInFuture() public {
         vm.expectRevert(MatchVault.InvalidDeadline.selector);
         _deployRaw(address(token), FIXTURE_ID, CONFIG_HASH, FEE, block.timestamp);
+    }
+
+    function test_constructorRejectsResolutionDeadlineNotAfterDisputeDeadline() public {
+        uint256 deadline = block.timestamp + 1 days;
+        vm.expectRevert(MatchVault.InvalidResolutionDeadline.selector);
+        _deployRaw(address(token), FIXTURE_ID, CONFIG_HASH, FEE, deadline, deadline);
     }
 
     function test_fundTakesExactlyFeeFromOrganizer() public {
@@ -330,6 +348,24 @@ contract MatchVaultTest is Test {
         vault.settle(home, away);
     }
 
+    function test_signatureDeadlineBoundaryAcceptsEqualAndRejectsPlusOne() public {
+        uint256 signatureDeadline = block.timestamp + 1 days;
+        _fundAndPropose(vault, token);
+        (MatchVault.Approval memory home, MatchVault.Approval memory away) =
+            _signBoth(vault, REPORT_HASH, signatureDeadline);
+
+        vm.warp(signatureDeadline);
+        vault.settle(home, away);
+        assertTrue(vault.settled());
+
+        MatchVault expiredVault = _deploy(address(token), block.timestamp + 7 days);
+        _fundAndPropose(expiredVault, token);
+        (home, away) = _signBoth(expiredVault, REPORT_HASH, signatureDeadline);
+        vm.warp(signatureDeadline + 1);
+        vm.expectRevert(MatchVault.SignatureExpired.selector);
+        expiredVault.settle(home, away);
+    }
+
     function test_settlementRejectsWrongNonce() public {
         _fundAndPropose(vault, token);
         uint256 signatureDeadline = block.timestamp + 1 days;
@@ -421,6 +457,93 @@ contract MatchVaultTest is Test {
         assertTrue(vault.refunded());
         assertEq(token.balanceOf(organizer), FEE);
         assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    function test_organizerResolutionAllowedUntilResolutionDeadlineExclusive() public {
+        _fundProposeAndDispute(vault, token);
+        vm.warp(vault.resolutionDeadline() - 1);
+
+        vm.prank(organizer);
+        vault.resolveDispute(false, REASON_HASH);
+
+        assertTrue(vault.refunded());
+        assertEq(token.balanceOf(organizer), FEE);
+        assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    function test_organizerResolutionRejectedAtAndAfterResolutionDeadline() public {
+        _fundProposeAndDispute(vault, token);
+        vm.warp(vault.resolutionDeadline());
+        vm.expectRevert(MatchVault.ResolutionWindowClosed.selector);
+        vm.prank(organizer);
+        vault.resolveDispute(false, REASON_HASH);
+
+        vm.warp(vault.resolutionDeadline() + 1);
+        vm.expectRevert(MatchVault.ResolutionWindowClosed.selector);
+        vm.prank(organizer);
+        vault.resolveDispute(false, REASON_HASH);
+    }
+
+    function test_disputeTimeoutFinalizerRejectsBeforeResolutionDeadline() public {
+        _fundProposeAndDispute(vault, token);
+        vm.warp(vault.resolutionDeadline() - 1);
+
+        vm.expectRevert(MatchVault.ResolutionWindowOpen.selector);
+        vault.finalizeDisputeTimeout();
+    }
+
+    function test_disputeTimeoutFinalizerRefundsOrganizerAtDeadlineForAnyCaller() public {
+        _fundProposeAndDispute(vault, token);
+        address caller = makeAddr("timeout caller");
+        vm.warp(vault.resolutionDeadline());
+        vm.expectEmit(true, true, true, true, address(vault));
+        emit DisputeTimeoutRefunded(
+            FIXTURE_ID, REPORT_HASH, TIMEOUT_REASON_HASH, caller, organizer, FEE
+        );
+
+        vm.prank(caller);
+        vault.finalizeDisputeTimeout();
+
+        assertTrue(vault.refunded());
+        assertFalse(vault.settled());
+        assertEq(token.balanceOf(organizer), FEE);
+        assertEq(token.balanceOf(caller), 0);
+        assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    function test_disputeTimeoutFinalizerWorksAfterDeadlineWhenOrganizerUnavailable() public {
+        _fundProposeAndDispute(vault, token);
+        vm.warp(vault.resolutionDeadline() + 30 days);
+
+        vm.prank(makeAddr("independent finalizer"));
+        vault.finalizeDisputeTimeout();
+
+        assertTrue(vault.refunded());
+        assertEq(token.balanceOf(organizer), FEE);
+        assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    function test_disputeTimeoutFinalizerRejectsRepeatAndOtherFinalizedStates() public {
+        _fundProposeAndDispute(vault, token);
+        vm.warp(vault.resolutionDeadline());
+        vault.finalizeDisputeTimeout();
+        vm.expectRevert(MatchVault.InvalidState.selector);
+        vault.finalizeDisputeTimeout();
+
+        MatchVault resolvedVault = _deploy(address(token), block.timestamp + 1 days);
+        _fundProposeAndDispute(resolvedVault, token);
+        vm.warp(resolvedVault.disputeDeadline());
+        vm.prank(organizer);
+        resolvedVault.resolveDispute(true, REASON_HASH);
+        vm.warp(resolvedVault.resolutionDeadline());
+        vm.expectRevert(MatchVault.InvalidState.selector);
+        resolvedVault.finalizeDisputeTimeout();
+
+        MatchVault nonDisputedVault = _deploy(address(token), block.timestamp + 1 days);
+        _fund(nonDisputedVault, token);
+        vm.warp(nonDisputedVault.resolutionDeadline());
+        vm.expectRevert(MatchVault.InvalidState.selector);
+        nonDisputedVault.finalizeDisputeTimeout();
     }
 
     function test_resolutionRejectsBeforeDeadlineUnauthorizedAndNoDispute() public {
@@ -542,7 +665,7 @@ contract MatchVaultTest is Test {
     }
 
     function _deploy(address tokenAddress, uint256 deadline) internal returns (MatchVault) {
-        return _deployRaw(tokenAddress, FIXTURE_ID, CONFIG_HASH, FEE, deadline);
+        return _deployRaw(tokenAddress, FIXTURE_ID, CONFIG_HASH, FEE, deadline, deadline + 7 days);
     }
 
     function _deployRaw(
@@ -552,8 +675,28 @@ contract MatchVaultTest is Test {
         uint256 amount,
         uint256 deadline
     ) internal returns (MatchVault) {
+        return _deployRaw(tokenAddress, id, config, amount, deadline, deadline + 7 days);
+    }
+
+    function _deployRaw(
+        address tokenAddress,
+        bytes32 id,
+        bytes32 config,
+        uint256 amount,
+        uint256 deadline,
+        uint256 resolutionDeadline
+    ) internal returns (MatchVault) {
         return new MatchVault(
-            tokenAddress, organizer, referee, homeCaptain, awayCaptain, id, config, amount, deadline
+            tokenAddress,
+            organizer,
+            referee,
+            homeCaptain,
+            awayCaptain,
+            id,
+            config,
+            amount,
+            deadline,
+            resolutionDeadline
         );
     }
 

@@ -15,6 +15,7 @@ contract Deploy is Script {
         bytes32 fixtureConfigHash = vm.envBytes32("MATCHSEAL_FIXTURE_CONFIG_HASH");
         uint256 fee = vm.envUint("MATCHSEAL_FEE");
         uint256 disputeDeadline = vm.envUint("MATCHSEAL_DISPUTE_DEADLINE");
+        uint256 resolutionDeadline = vm.envUint("MATCHSEAL_RESOLUTION_DEADLINE");
         uint256 deployerKey = vm.envUint("MATCHSEAL_DEPLOYER_KEY");
 
         vm.startBroadcast(deployerKey);
@@ -27,7 +28,8 @@ contract Deploy is Script {
             fixtureId,
             fixtureConfigHash,
             fee,
-            disputeDeadline
+            disputeDeadline,
+            resolutionDeadline
         );
         vm.stopBroadcast();
     }

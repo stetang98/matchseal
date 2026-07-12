@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "dependencies": [
+    {
+      "name": "openzeppelin-contracts",
+      "repository": "https://github.com/OpenZeppelin/openzeppelin-contracts.git",
+      "commit": "5fd1781b1454fd1ef8e722282f86f9293cacf256"
+    },
+    {
+      "name": "forge-std",
+      "repository": "https://github.com/foundry-rs/forge-std.git",
+      "commit": "bf647bd6046f2f7da30d0c2bf435e5c76a780c1b"
+    }
+  ]
+}
