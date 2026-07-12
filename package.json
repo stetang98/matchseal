@@ -12,10 +12,12 @@
     "build": "npm run typecheck",
     "check:runtime": "node scripts/check-runtime.mjs",
     "review:secrets": "node scripts/secret-scan.mjs",
+    "verify:p2p": "tsx scripts/p2p-verify.mjs",
     "check": "npm run check:runtime && npm run test && npm run typecheck && npm run review:secrets"
   },
   "devDependencies": {
     "@types/node": "24.10.4",
+    "tsx": "4.23.0",
     "typescript": "5.9.3",
     "vitest": "4.1.10"
   },

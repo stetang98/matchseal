@@ -4,6 +4,7 @@
   "references": [
     { "path": "./packages/domain" },
     { "path": "./packages/proof" },
+    { "path": "./packages/p2p" },
     { "path": "./tsconfig.tests.json" }
   ]
 }
