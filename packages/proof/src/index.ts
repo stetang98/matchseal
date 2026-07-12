@@ -1,6 +1,15 @@
 export { exportPublicProof } from './export.js'
 export {
+  ProofBindingInputSchema,
+  VerifiedSettlementActionEvidenceSchema,
+  adaptProofBindings,
+  type AdaptedProofBindings,
+  type ProofBindingInput,
+  type VerifiedSettlementActionEvidenceInput
+} from './binding-adapter.js'
+export {
   DependencyEvidenceSchema,
+  LiveFixtureSchema,
   MatchVaultDeploymentSchema,
   PearsEvidenceSchema,
   ProofManifestSchema,
@@ -12,6 +21,7 @@ export {
   SEPOLIA_CHAIN_ID,
   TestEvidenceSchema,
   summarizeProof,
+  type LiveFixtureEvidence,
   type ProofManifest,
   type ProofSummary,
   type ReceiptEvidence
@@ -19,7 +29,9 @@ export {
 export {
   validateReceiptEvidence,
   type ReceiptClient,
+  type ReceiptClientBytecodeRequest,
   type ReceiptClientReceipt,
+  type ReceiptClientTransaction,
   type ReceiptFailureReason,
   type ReceiptValidationResult
 } from './validate.js'

@@ -103,7 +103,12 @@ function proposal(
     eventId: `proposal-${hash.slice(2, 6)}`,
     eventType: 'reportProposal',
     lamportTime: 11,
-    payload: { contentRevisionHash, reportHash: hash },
+    payload: {
+      action: 'proposeReport',
+      contentRevisionHash,
+      reportHash: hash,
+      transactionHash: `0x${'d1'.repeat(32)}`
+    },
     signature: `signature-proposal-${hash.slice(2, 6)}`
   })
 }
@@ -169,7 +174,11 @@ function dispute(hash = reportHash, lamportTime = 12): MatchEvent {
     eventId: `dispute-${hash.slice(2, 6)}-${lamportTime}`,
     eventType: 'reportDispute',
     lamportTime,
-    payload: { reason: 'The score is disputed.', reportHash: hash },
+    payload: {
+      reasonHash: `0x${'c2'.repeat(32)}`,
+      reportHash: hash,
+      transactionHash: `0x${'d2'.repeat(32)}`
+    },
     signature: `signature-dispute-${hash.slice(2, 6)}-${lamportTime}`,
     writerPublicKey: keys.away,
     writerRole: 'awayCaptain'
@@ -181,7 +190,13 @@ function disputeResolution(settlementApproved: boolean, lamportTime = 15): Match
     eventId: `dispute-resolution-${settlementApproved}-${lamportTime}`,
     eventType: 'disputeResolution',
     lamportTime,
-    payload: { reasonHash: `0x${'c3'.repeat(32)}`, settlementApproved },
+    payload: {
+      action: 'resolveDispute',
+      outcome: settlementApproved ? 'PAY_REFEREE' : 'REFUND_ORGANIZER',
+      reasonHash: `0x${'c3'.repeat(32)}`,
+      reportHash,
+      transactionHash: `0x${'d3'.repeat(32)}`
+    },
     signature: `signature-dispute-resolution-${settlementApproved}-${lamportTime}`,
     writerPublicKey: keys.organizer,
     writerRole: 'organizer'
@@ -193,10 +208,74 @@ function settlementReceipt(lamportTime = 20): MatchEvent {
     eventId: `settlement-receipt-${lamportTime}`,
     eventType: 'settlementReceipt',
     lamportTime,
-    payload: { transactionHash: `0x${'d4'.repeat(32)}` },
+    payload: { action: 'settle', reportHash, transactionHash: `0x${'d4'.repeat(32)}` },
     signature: `signature-settlement-receipt-${lamportTime}`,
     writerPublicKey: keys.organizer,
     writerRole: 'organizer'
+  })
+}
+
+function resolutionSettlementReceipt(lamportTime = 20): MatchEvent {
+  return matchEvent({
+    eventId: `resolution-settlement-receipt-${lamportTime}`,
+    eventType: 'settlementReceipt',
+    lamportTime,
+    payload: {
+      action: 'resolveDispute',
+      outcome: 'PAY_REFEREE',
+      reasonHash: `0x${'c3'.repeat(32)}`,
+      reportHash,
+      transactionHash: `0x${'d3'.repeat(32)}`
+    },
+    signature: `signature-resolution-settlement-${lamportTime}`,
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer'
+  })
+}
+
+function fixtureFunded(lamportTime = 1): MatchEvent {
+  return matchEvent({
+    eventId: `fixture-funded-${lamportTime}`,
+    eventType: 'fixtureFunded',
+    lamportTime,
+    payload: { transactionHash: `0x${'f1'.repeat(32)}` },
+    signature: `signature-fixture-funded-${lamportTime}`,
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer'
+  })
+}
+
+function organizerRefundReceipt(lamportTime = 21): MatchEvent {
+  return matchEvent({
+    eventId: `organizer-refund-receipt-${lamportTime}`,
+    eventType: 'organizerRefundReceipt',
+    lamportTime,
+    payload: {
+      action: 'resolveDispute',
+      outcome: 'REFUND_ORGANIZER',
+      reasonHash: `0x${'c3'.repeat(32)}`,
+      reportHash,
+      transactionHash: `0x${'e1'.repeat(32)}`
+    },
+    signature: `signature-organizer-refund-receipt-${lamportTime}`,
+    writerPublicKey: keys.organizer,
+    writerRole: 'organizer'
+  })
+}
+
+function disputeTimeoutReceipt(role: 'organizer' | 'referee' | 'homeCaptain' | 'awayCaptain' = 'organizer', lamportTime = 22): MatchEvent {
+  return matchEvent({
+    eventId: `dispute-timeout-receipt-${role}-${lamportTime}`,
+    eventType: 'disputeTimeoutReceipt',
+    lamportTime,
+    payload: {
+      action: 'finalizeDisputeTimeout',
+      reportHash,
+      transactionHash: `0x${'e2'.repeat(32)}`
+    },
+    signature: `signature-dispute-timeout-receipt-${role}-${lamportTime}`,
+    writerPublicKey: keys[role === 'homeCaptain' ? 'home' : role === 'awayCaptain' ? 'away' : role],
+    writerRole: role
   })
 }
 
@@ -221,6 +300,56 @@ function reductionError(reduce: () => unknown): string {
 }
 
 describe('fixture authorization and reductions', () => {
+  it('rejects transaction-less proposal and dispute resolution payloads', () => {
+    const proposed = proposal()
+    expect(() => MatchEventSchema.parse({
+      ...proposed,
+      payload: {
+        reportHash,
+        contentRevisionHash: (proposed.payload as { readonly contentRevisionHash: string }).contentRevisionHash
+      }
+    })).toThrow()
+
+    const resolution = disputeResolution(true)
+    expect(() => MatchEventSchema.parse({
+      ...resolution,
+      payload: { outcome: 'PAY_REFEREE', reasonHash: `0x${'c3'.repeat(32)}`, reportHash }
+    })).toThrow()
+  })
+
+  it('keeps transaction-bound resolution audit-only and changes financial state atomically on its terminal receipt', () => {
+    const beforeTerminal = reduceFixture([
+      fixtureCreated(), fixtureFunded(), fullTime(), proposal(), dispute(), disputeResolution(true)
+    ], emptyFixtureState(fixture()))
+    expect(beforeTerminal.unresolvedDisputeEventIds).toEqual([dispute().eventId])
+    expect(beforeTerminal.disputeOutcome).toBeNull()
+    expect(deriveSettlementReadiness(beforeTerminal)).toEqual({ ready: false })
+
+    const terminal = matchEvent({
+      eventId: 'atomic-resolution-terminal',
+      eventType: 'settlementReceipt',
+      lamportTime: 16,
+      payload: {
+        action: 'resolveDispute',
+        outcome: 'PAY_REFEREE',
+        reasonHash: `0x${'c3'.repeat(32)}`,
+        reportHash,
+        transactionHash: `0x${'d3'.repeat(32)}`
+      },
+      writerPublicKey: keys.organizer,
+      writerRole: 'organizer'
+    })
+    const completed = reduceFixture([
+      fixtureCreated(), fixtureFunded(), fullTime(), proposal(), dispute(), terminal
+    ], emptyFixtureState(fixture()))
+    expect(completed.unresolvedDisputeEventIds).toEqual([])
+    expect(completed.disputeOutcome).toMatchObject({
+      outcome: 'PAY_REFEREE',
+      reasonHash: `0x${'c3'.repeat(32)}`,
+      transactionHash: `0x${'d3'.repeat(32)}`
+    })
+    expect(completed.settlementReceiptEventId).toBe(terminal.eventId)
+  })
   it('computes the fixture configuration hash from canonical decimal-bigint bytes', () => {
     expect(computeFixtureConfigurationHash(fixture())).toBe(fixtureConfigurationHash())
   })
@@ -280,7 +409,7 @@ describe('fixture authorization and reductions', () => {
       proposal(reportHash, revision),
       acceptance('home'),
       dispute(),
-      disputeResolution(true),
+      resolutionSettlementReceipt(15),
       settlementReceipt()
     ]
 
@@ -633,7 +762,7 @@ describe('fixture authorization and reductions', () => {
     expect(() => reduceFixture([settlementReceipt()], state)).toThrow('SETTLEMENT_NOT_READY')
   })
 
-  it('invalidates organizer-approved readiness when canonical match content changes', () => {
+  it('closes match content after the atomic organizer resolution terminal', () => {
     const originalContent = [fixtureCreated(), fullTime()]
     const approvedRevision = computeContentRevisionHash(fixture(), originalContent)
     const changedContent = matchEvent({
@@ -647,14 +776,12 @@ describe('fixture authorization and reductions', () => {
       ...originalContent,
       proposal(reportHash, approvedRevision),
       dispute(),
-      disputeResolution(true),
-      changedContent
+      resolutionSettlementReceipt(15)
     ], emptyFixtureState(fixture()))
 
     expect(state.disputeOutcome?.settlementApproved).toBe(true)
-    expect(state.currentContentRevisionHash).not.toBe(state.proposedContentRevisionHash)
     expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
-    expect(() => reduceFixture([settlementReceipt()], state)).toThrow('SETTLEMENT_NOT_READY')
+    expect(() => reduceFixture([changedContent], state)).toThrow('SETTLEMENT_FINAL')
   })
 
   it('converges to stale readiness when a correction arrives retroactively', () => {
@@ -772,35 +899,39 @@ describe('fixture authorization and reductions', () => {
   it('tracks a rejected dispute outcome and keeps that report epoch not ready', () => {
     const state = reduceFixture([
       fixtureCreated(),
+      fixtureFunded(),
       fullTime(),
       proposal(),
       acceptance('home'),
       acceptance('away', reportHash, 13),
       dispute(reportHash, 14),
-      disputeResolution(false)
+      organizerRefundReceipt(15)
     ], emptyFixtureState(fixture()))
 
-    expect(state.disputeOutcome).toEqual({
+    expect(state.disputeOutcome).toMatchObject({
       reportHash,
-      resolutionEventId: 'dispute-resolution-false-15',
-      settlementApproved: false
+      resolutionEventId: 'organizer-refund-receipt-15',
+      settlementApproved: false,
+      outcome: 'REFUND_ORGANIZER'
     })
     expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
   })
 
-  it('uses settlement-approved dispute resolution as an explicit organizer readiness path', () => {
+  it('uses the settlement terminal as the atomic organizer resolution path', () => {
     const state = reduceFixture([
       fixtureCreated(),
       fullTime(),
       proposal(),
       acceptance('home'),
       dispute(reportHash, 14),
-      disputeResolution(true)
+      resolutionSettlementReceipt(15)
     ], emptyFixtureState(fixture()))
 
     expect(state.reportAcceptances).toEqual({ home: null, away: null })
     expect(state.disputeOutcome?.settlementApproved).toBe(true)
-    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash })
+    expect(state.unresolvedDisputeEventIds).toEqual([])
+    expect(state.settlementReceiptEventId).toBe('resolution-settlement-receipt-15')
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: false })
   })
 
   it('blocks a new proposal until the current dispute is resolved', () => {
@@ -813,13 +944,14 @@ describe('fixture authorization and reductions', () => {
     ], emptyFixtureState(fixture()))).toThrow('DISPUTE_UNRESOLVED')
   })
 
-  it('starts a fresh approval epoch with a later proposal after dispute resolution', () => {
-    const state = reduceFixture([
+  it('does not start a fresh approval epoch after a terminal dispute resolution', () => {
+    expect(() => reduceFixture([
       fixtureCreated(),
+      fixtureFunded(),
       fullTime(),
       proposal(),
       dispute(),
-      disputeResolution(false),
+      organizerRefundReceipt(15),
       matchEvent({
         ...proposal(differentReportHash),
         eventId: 'proposal-fresh-epoch',
@@ -827,10 +959,7 @@ describe('fixture authorization and reductions', () => {
       }),
       acceptance('home', differentReportHash, 17),
       acceptance('away', differentReportHash, 18)
-    ], emptyFixtureState(fixture()))
-
-    expect(state.disputeOutcome).toBeNull()
-    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash: differentReportHash })
+    ], emptyFixtureState(fixture()))).toThrow('SETTLEMENT_FINAL')
   })
 
   it('converges for one-shot, partitioned, and arrival-permuted reductions', () => {
@@ -953,5 +1082,80 @@ describe('fixture authorization and reductions', () => {
     expect(settledState.settlementReceiptEventId).toBe('settlement-receipt-20')
     expect(deriveSettlementReadiness(settledState)).toEqual({ ready: false })
     expect(() => reduceFixture([settlementReceipt(21)], settledState)).toThrow('SETTLEMENT_FINAL')
+  })
+
+  it('rejects active-protocol plaintext dispute reasons before they enter replicated evidence', () => {
+    expect(() => MatchEventSchema.parse({
+      ...dispute(),
+      payload: { reportHash, reason: 'The score sheet names a private player concern.' }
+    })).toThrow()
+  })
+
+  it('requires every financial event to carry exact transaction and action evidence', () => {
+    expect(() => MatchEventSchema.parse({
+      ...fixtureFunded(),
+      payload: { transactionHash: 'x' }
+    })).toThrow()
+    expect(() => MatchEventSchema.parse({
+      ...dispute(),
+      payload: { reportHash, reasonHash: `0x${'c2'.repeat(32)}` }
+    })).toThrow()
+    expect(() => MatchEventSchema.parse({
+      ...settlementReceipt(),
+      payload: { transactionHash: `0x${'d4'.repeat(32)}` }
+    })).toThrow()
+    expect(() => MatchEventSchema.parse({
+      ...organizerRefundReceipt(),
+      payload: { transactionHash: 'x' }
+    })).toThrow()
+    expect(() => MatchEventSchema.parse({
+      ...disputeTimeoutReceipt(),
+      payload: { transactionHash: '0x1234' }
+    })).toThrow()
+  })
+
+  it('rejects impossible refund and timeout terminal receipts from pre-vault states', () => {
+    const created = reduceFixture([fixtureCreated()], emptyFixtureState(fixture()))
+
+    expect(() => reduceFixture([organizerRefundReceipt()], created)).toThrow('REFUND_NOT_ALLOWED')
+    expect(() => reduceFixture([disputeTimeoutReceipt()], created)).toThrow('DISPUTE_TIMEOUT_NOT_ALLOWED')
+  })
+
+  it('allows a configured non-organizer role to record a timeout refund for an unresolved dispute', () => {
+    const disputed = reduceFixture([
+      fixtureCreated(),
+      fixtureFunded(),
+      fullTime(),
+      proposal(reportHash, computeContentRevisionHash(fixture(), [fixtureCreated(), fixtureFunded(), fullTime()])),
+      dispute(reportHash, 12)
+    ], emptyFixtureState(fixture()))
+
+    const timedOut = reduceFixture([disputeTimeoutReceipt('homeCaptain')], disputed)
+
+    expect(timedOut.settlementReceiptEventId).toBe('dispute-timeout-receipt-homeCaptain-22')
+  })
+
+  it('records either outcome atomically and rejects every later terminal receipt', () => {
+    const refundedResolution = reduceFixture([
+      fixtureCreated(),
+      fixtureFunded(),
+      fullTime(),
+      proposal(reportHash, computeContentRevisionHash(fixture(), [fixtureCreated(), fixtureFunded(), fullTime()])),
+      dispute(reportHash, 12),
+      organizerRefundReceipt(15)
+    ], emptyFixtureState(fixture()))
+    const settlementResolution = reduceFixture([
+      fixtureCreated(),
+      fixtureFunded(),
+      fullTime(),
+      proposal(reportHash, computeContentRevisionHash(fixture(), [fixtureCreated(), fixtureFunded(), fullTime()])),
+      dispute(reportHash, 12),
+      resolutionSettlementReceipt(15)
+    ], emptyFixtureState(fixture()))
+
+    expect(refundedResolution.disputeOutcome?.outcome).toBe('REFUND_ORGANIZER')
+    expect(settlementResolution.disputeOutcome?.outcome).toBe('PAY_REFEREE')
+    expect(() => reduceFixture([settlementReceipt()], refundedResolution)).toThrow('SETTLEMENT_FINAL')
+    expect(() => reduceFixture([organizerRefundReceipt()], settlementResolution)).toThrow('SETTLEMENT_FINAL')
   })
 })

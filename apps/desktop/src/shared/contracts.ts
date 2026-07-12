@@ -12,6 +12,10 @@ export const IPC_CHANNELS = {
   draftIncident: 'matchseal:draft-incident',
   proposeReport: 'matchseal:propose-report',
   acceptReport: 'matchseal:accept-report',
+  openDispute: 'matchseal:open-dispute',
+  resolveDispute: 'matchseal:resolve-dispute',
+  refundFixture: 'matchseal:refund-fixture',
+  finalizeDisputeTimeout: 'matchseal:finalize-dispute-timeout',
   fundFixture: 'matchseal:fund-fixture',
   settleFixture: 'matchseal:settle-fixture',
   exportProof: 'matchseal:export-proof',
@@ -41,7 +45,7 @@ const PublicRoleSchema = z.enum(['referee', 'homeCaptain', 'awayCaptain'])
 export const RoleProfileSchema = z.object({
   role: MatchRoleSchema,
   signingPublicKey: SigningPublicKeySchema,
-  walletAddress: AddressSchema.optional()
+  walletAddress: AddressSchema
 }).strict()
 
 export type RoleProfile = z.infer<typeof RoleProfileSchema>
@@ -92,8 +96,7 @@ export type EventDraft = z.infer<typeof EventDraftSchema>
 
 export const RequestSchemas = {
   [IPC_CHANNELS.createProfile]: z.object({
-    role: MatchRoleSchema,
-    walletAddress: AddressSchema.optional()
+    role: MatchRoleSchema
   }).strict(),
   [IPC_CHANNELS.getProfile]: z.object({ role: MatchRoleSchema }).strict(),
   [IPC_CHANNELS.createFixture]: z.object({
@@ -129,6 +132,19 @@ export const RequestSchemas = {
     nonce: DecimalUnitsSchema,
     deadline: DecimalUnitsSchema
   }).strict(),
+  [IPC_CHANNELS.openDispute]: z.object({
+    fixtureId: IdentifierSchema,
+    captain: z.enum(['home', 'away']),
+    reportHash: HashSchema,
+    reason: BoundedTextSchema
+  }).strict(),
+  [IPC_CHANNELS.resolveDispute]: z.object({
+    fixtureId: IdentifierSchema,
+    outcome: z.enum(['PAY_REFEREE', 'REFUND_ORGANIZER']),
+    reason: BoundedTextSchema
+  }).strict(),
+  [IPC_CHANNELS.refundFixture]: FixtureIdSchema,
+  [IPC_CHANNELS.finalizeDisputeTimeout]: FixtureIdSchema,
   [IPC_CHANNELS.fundFixture]: FixtureIdSchema,
   [IPC_CHANNELS.settleFixture]: FixtureIdSchema,
   [IPC_CHANNELS.exportProof]: FixtureIdSchema,

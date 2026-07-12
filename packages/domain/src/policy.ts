@@ -24,7 +24,8 @@ const organizerOnlyEventTypes = new Set<MatchEventType>([
   'fixtureCreated',
   'fixtureFunded',
   'disputeResolution',
-  'settlementReceipt'
+  'settlementReceipt',
+  'organizerRefundReceipt'
 ])
 
 function configuredKeyForRole(fixture: Fixture, role: MatchRole): string {

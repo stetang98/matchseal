@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-12T05:00:00.000Z",
+  "publicCommit": {
+    "status": "pending"
+  },
+  "dependencies": [
+    {
+      "status": "verified",
+      "name": "viem",
+      "version": "2.55.0",
+      "source": "package-lock.json"
+    },
+    {
+      "status": "verified",
+      "name": "zod",
+      "version": "4.4.3",
+      "source": "package-lock.json"
+    }
+  ],
+  "tests": {
+    "status": "pending"
+  },
+  "qvac": {
+    "status": "pending"
+  },
+  "pears": {
+    "status": "pending"
+  },
+  "matchVault": {
+    "status": "pending",
+    "chainId": 11155111
+  },
+  "receipts": [],
+  "publicLinks": {},
+  "summary": {
+    "status": "pending",
+    "totalReceipts": 0,
+    "verifiedReceipts": 0,
+    "failedReceipts": 0,
+    "pendingReceipts": 0,
+    "unavailableReceipts": 0,
+    "liveProof": {
+      "qvac": false,
+      "pears": false,
+      "sepoliaDeployment": false
+    }
+  }
+}

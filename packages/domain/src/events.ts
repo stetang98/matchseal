@@ -8,6 +8,7 @@ const NonNegativeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INT
 const MinuteSchema = z.number().int().min(0).max(130)
 const HashSchema = NonEmptyStringSchema
 const FixedHexHashSchema = z.string().regex(/^0x[0-9a-fA-F]{64}$/)
+const TransactionHashSchema = FixedHexHashSchema
 const AddressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/)
   .refine((value) => !/^0x0{40}$/i.test(value), 'Expected a nonzero address')
 const SignatureSchema = z.string().regex(/^0x[0-9a-fA-F]{130}$/)
@@ -33,7 +34,9 @@ export const MatchEventTypeSchema = z.enum([
   'reportAcceptance',
   'reportDispute',
   'disputeResolution',
-  'settlementReceipt'
+  'settlementReceipt',
+  'organizerRefundReceipt',
+  'disputeTimeoutReceipt'
 ])
 
 export const FixtureSchema = z.object({
@@ -131,14 +134,46 @@ const ReportAcceptancePayloadSchema = z.union([
 })
 
 const ReportProposalPayloadSchema = z.object({
-  reportHash: HashSchema,
-  contentRevisionHash: HashSchema
+  action: z.literal('proposeReport'),
+  reportHash: FixedHexHashSchema,
+  contentRevisionHash: FixedHexHashSchema,
+  transactionHash: TransactionHashSchema
 }).strict()
 
 const DisputePayloadSchema = z.object({
-  reportHash: HashSchema,
-  reason: NonEmptyStringSchema
+  reportHash: FixedHexHashSchema,
+  reasonHash: FixedHexHashSchema,
+  transactionHash: TransactionHashSchema
 }).strict()
+
+const SettlementReceiptPayloadSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('settle'),
+    reportHash: FixedHexHashSchema,
+    transactionHash: TransactionHashSchema
+  }).strict(),
+  z.object({
+    action: z.literal('resolveDispute'),
+    outcome: z.literal('PAY_REFEREE'),
+    reasonHash: FixedHexHashSchema,
+    reportHash: FixedHexHashSchema,
+    transactionHash: TransactionHashSchema
+  }).strict()
+])
+
+const OrganizerRefundReceiptPayloadSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('refund'),
+    transactionHash: TransactionHashSchema
+  }).strict(),
+  z.object({
+    action: z.literal('resolveDispute'),
+    outcome: z.literal('REFUND_ORGANIZER'),
+    reasonHash: FixedHexHashSchema,
+    reportHash: FixedHexHashSchema,
+    transactionHash: TransactionHashSchema
+  }).strict()
+])
 
 const BaseEventSchema = z.object({
   eventId: CanonicalAsciiIdentifierSchema,
@@ -163,7 +198,7 @@ function eventSchema<EventType extends z.infer<typeof MatchEventTypeSchema>, Pay
 
 export const MatchEventSchema = z.discriminatedUnion('eventType', [
   eventSchema('fixtureCreated', z.object({ configurationHash: HashSchema }).strict()),
-  eventSchema('fixtureFunded', z.object({ transactionHash: HashSchema }).strict()),
+  eventSchema('fixtureFunded', z.object({ transactionHash: TransactionHashSchema }).strict()),
   eventSchema('kickoff', z.object({ minute: MinuteSchema }).strict()),
   eventSchema('fullTime', z.object({ minute: MinuteSchema }).strict()),
   eventSchema('goal', GoalPayloadSchema),
@@ -176,11 +211,41 @@ export const MatchEventSchema = z.discriminatedUnion('eventType', [
   eventSchema('reportProposal', ReportProposalPayloadSchema),
   eventSchema('reportAcceptance', ReportAcceptancePayloadSchema),
   eventSchema('reportDispute', DisputePayloadSchema),
-  eventSchema('disputeResolution', z.object({ reasonHash: HashSchema, settlementApproved: z.boolean() }).strict()),
-  eventSchema('settlementReceipt', z.object({ transactionHash: HashSchema }).strict())
+  eventSchema('disputeResolution', z.object({
+    action: z.literal('resolveDispute'),
+    outcome: z.enum(['PAY_REFEREE', 'REFUND_ORGANIZER']),
+    reasonHash: FixedHexHashSchema,
+    reportHash: FixedHexHashSchema,
+    transactionHash: TransactionHashSchema
+  }).strict()),
+  eventSchema('settlementReceipt', SettlementReceiptPayloadSchema),
+  eventSchema('organizerRefundReceipt', OrganizerRefundReceiptPayloadSchema),
+  eventSchema('disputeTimeoutReceipt', z.object({
+    action: z.literal('finalizeDisputeTimeout'),
+    reportHash: FixedHexHashSchema,
+    transactionHash: TransactionHashSchema
+  }).strict())
 ])
 
 export type MatchRole = z.infer<typeof MatchRoleSchema>
 export type MatchEventType = z.infer<typeof MatchEventTypeSchema>
 export type Fixture = z.infer<typeof FixtureSchema>
 export type MatchEvent = z.infer<typeof MatchEventSchema>
+
+const MatchContentEventTypes = new Set<MatchEventType>([
+  'kickoff',
+  'fullTime',
+  'goal',
+  'yellowCard',
+  'redCard',
+  'substitution',
+  'incident'
+])
+
+export function isMatchContentEventType(eventType: MatchEventType): boolean {
+  return MatchContentEventTypes.has(eventType)
+}
+
+export function isMatchContentEvent(event: MatchEvent): boolean {
+  return isMatchContentEventType(event.eventType)
+}

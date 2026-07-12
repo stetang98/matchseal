@@ -5,6 +5,7 @@ import {
   canonicalizeEvents,
   computeReportHash,
   FixtureSchema,
+  isMatchContentEvent,
   MatchEventSchema,
   type Fixture,
   type MatchEvent
@@ -57,6 +58,29 @@ function goal(eventId: string, lamportTime: number, side: 'home' | 'away'): Matc
 }
 
 describe('canonical match reports', () => {
+  it('classifies only match-content events for the stable report epoch', () => {
+    expect(isMatchContentEvent(event({ eventType: 'fullTime', payload: { minute: 90 } }))).toBe(true)
+    expect(isMatchContentEvent(event({
+      eventType: 'reportProposal',
+      payload: {
+        action: 'proposeReport',
+        reportHash: `0x${'a1'.repeat(32)}`,
+        contentRevisionHash: `0x${'b2'.repeat(32)}`,
+        transactionHash: `0x${'c3'.repeat(32)}`
+      }
+    }))).toBe(false)
+    expect(isMatchContentEvent(event({
+      eventType: 'reportDispute',
+      payload: {
+        reportHash: `0x${'a1'.repeat(32)}`,
+        reasonHash: `0x${'b2'.repeat(32)}`,
+        transactionHash: `0x${'c3'.repeat(32)}`
+      },
+      writerPublicKey: writerKeys.away,
+      writerRole: 'awayCaptain'
+    }))).toBe(false)
+  })
+
   it('produces the same hash for equivalent insertion orders', () => {
     const events = [goal('b', 11, 'away'), goal('a', 7, 'home')]
     const first = buildMatchReport(fixture(), events)

@@ -3,13 +3,27 @@ import { sepolia } from 'viem/chains'
 
 import vaultArtifact from './generated/MatchVault.json' with { type: 'json' }
 import { WalletError, walletError } from './errors.js'
-import { SEPOLIA_CHAIN_ID, type MatchSealWalletConfig, type ReadClient } from './types.js'
+import {
+  SEPOLIA_CHAIN_ID,
+  type MatchSealWalletConfig,
+  type ReadClient,
+  type ValidatedMatchSealWalletConfig
+} from './types.js'
 
 const ZERO_ADDRESS = `0x${'00'.repeat(20)}`
 const HEX_32 = /^0x[0-9a-fA-F]{64}$/
 const ZERO_HASH = /^0x0{64}$/i
 const SECRET_QUERY_NAME = /(?:key|secret|token|credential|password|auth|signature)/i
 const MAX_UINT256 = (2n ** 256n) - 1n
+const DEFAULT_CONFIRMATION_DEPTH = 12
+const MAX_CONFIRMATION_DEPTH = 64
+const ERC20_READ_ABI = [{
+  type: 'function',
+  name: 'allowance',
+  stateMutability: 'view',
+  inputs: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }],
+  outputs: [{ name: '', type: 'uint256' }]
+}] as const
 
 // Base units only. This limits a configured fixture fee to one trillion token base units.
 export const MAX_CONFIGURED_FEE = 1_000_000_000_000n
@@ -18,12 +32,17 @@ function requireBigInt(value: unknown, positive = false): asserts value is bigin
   if (typeof value !== 'bigint' || (positive ? value <= 0n : value < 0n)) {
     throw walletError('INVALID_UNITS')
   }
+  if (value > MAX_UINT256) throw walletError('INVALID_CONFIG')
 }
 
 function requireAddress(value: unknown): asserts value is Address {
   if (typeof value !== 'string' || !isAddress(value) || value.toLowerCase() === ZERO_ADDRESS) {
     throw walletError('INVALID_CONFIG')
   }
+}
+
+function canonicalEndpointHost(value: string): string {
+  return validateRpcUrl(value).hostname.replace(/\.+$/u, '').toLowerCase()
 }
 
 export function validateRpcUrl(value: string): URL {
@@ -42,9 +61,13 @@ export function validateRpcUrl(value: string): URL {
   return parsed
 }
 
-export function validateWalletConfig(config: MatchSealWalletConfig): MatchSealWalletConfig {
+export function validateWalletConfig(config: MatchSealWalletConfig): ValidatedMatchSealWalletConfig {
   if (config.chainId !== SEPOLIA_CHAIN_ID) throw walletError('UNSUPPORTED_NETWORK')
   validateRpcUrl(config.rpcUrl)
+  validateRpcUrl(config.verificationRpcUrl)
+  if (canonicalEndpointHost(config.rpcUrl) === canonicalEndpointHost(config.verificationRpcUrl)) {
+    throw walletError('INVALID_CONFIG')
+  }
   for (const address of [config.vaultAddress, config.assetAddress, config.organizer, config.referee,
     config.homeCaptain, config.awayCaptain]) requireAddress(address)
   const participants = new Set([config.organizer, config.referee, config.homeCaptain, config.awayCaptain]
@@ -59,12 +82,17 @@ export function validateWalletConfig(config: MatchSealWalletConfig): MatchSealWa
   requireBigInt(config.resolutionDeadline, true)
   requireBigInt(config.maxFeePerGas, true)
   requireBigInt(config.maxTotalFee, true)
+  const confirmationDepth = config.confirmationDepth ?? DEFAULT_CONFIRMATION_DEPTH
+  if (!Number.isSafeInteger(confirmationDepth) || confirmationDepth < 1 || confirmationDepth > MAX_CONFIRMATION_DEPTH) {
+    throw walletError('INVALID_CONFIG')
+  }
   if (config.fee === MAX_UINT256 || config.fee > MAX_CONFIGURED_FEE ||
       config.resolutionDeadline <= config.disputeDeadline || typeof config.recoveryWords !== 'string' ||
       config.recoveryWords.trim().length === 0) throw walletError('INVALID_CONFIG')
-  const snapshot: MatchSealWalletConfig = {
+  const snapshot: ValidatedMatchSealWalletConfig = {
     chainId: config.chainId,
     rpcUrl: validateRpcUrl(config.rpcUrl).toString(),
+    verificationRpcUrl: validateRpcUrl(config.verificationRpcUrl).toString(),
     vaultAddress: getAddress(config.vaultAddress),
     assetAddress: getAddress(config.assetAddress),
     expectedRuntimeHash: config.expectedRuntimeHash.toLowerCase() as Hex,
@@ -79,6 +107,7 @@ export function validateWalletConfig(config: MatchSealWalletConfig): MatchSealWa
     resolutionDeadline: config.resolutionDeadline,
     maxFeePerGas: config.maxFeePerGas,
     maxTotalFee: config.maxTotalFee,
+    confirmationDepth,
     recoveryWords: config.recoveryWords.trim().replace(/\s+/g, ' ')
   }
   return deepFreeze(snapshot)
@@ -92,26 +121,68 @@ function deepFreeze<T extends object>(value: T): T {
 }
 
 export function endpointHost(config: MatchSealWalletConfig): string {
-  return validateRpcUrl(config.rpcUrl).hostname
+  return canonicalEndpointHost(config.rpcUrl)
 }
 
-export function createProductionReadClient(config: MatchSealWalletConfig): ReadClient {
-  const parsed = validateRpcUrl(config.rpcUrl)
-  const transport = parsed.protocol === 'wss:' ? webSocket(config.rpcUrl) : http(config.rpcUrl)
+export function verificationEndpointHost(config: MatchSealWalletConfig): string {
+  return canonicalEndpointHost(config.verificationRpcUrl)
+}
+
+function createReadClient(rpcUrl: string): ReadClient {
+  const parsed = validateRpcUrl(rpcUrl)
+  const transport = parsed.protocol === 'wss:' ? webSocket(rpcUrl) : http(rpcUrl)
   const client = createPublicClient({ chain: sepolia, transport })
   return {
     getChainId: () => client.getChainId(),
     getCode: ({ address }) => client.getCode({ address }),
-    readContract: ({ address, functionName, args }) => client.readContract({
+    readContract: ({ address, functionName, args, blockNumber, blockHash, requireCanonical }) => client.readContract({
       address,
-      abi: vaultArtifact.abi,
+      abi: functionName === 'allowance' ? ERC20_READ_ABI : vaultArtifact.abi,
       functionName,
-      ...(args === undefined ? {} : { args })
+      ...(args === undefined ? {} : { args }),
+      ...(blockNumber === undefined ? {} : { blockNumber }),
+      ...(blockHash === undefined ? {} : { blockHash }),
+      ...(requireCanonical === undefined ? {} : { requireCanonical })
+    } as never),
+    estimateGas: ({ account, to, data, value, chainId, maxFeePerGas }) => client.estimateGas({
+      account,
+      to,
+      data,
+      value,
+      chain: sepolia,
+      chainId: Number(chainId),
+      maxFeePerGas
     } as never),
     getPendingTransactionCount: async ({ address }) => BigInt(
       await client.getTransactionCount({ address, blockTag: 'pending' })
     ),
+    getLatestTransactionCount: async ({ address }) => BigInt(
+      await client.getTransactionCount({ address, blockTag: 'latest' })
+    ),
     getLatestBlockTimestamp: async () => (await client.getBlock({ blockTag: 'latest' })).timestamp,
+    getBlockNumber: () => client.getBlockNumber({ cacheTime: 0 }),
+    getBlock: async ({ blockNumber }) => {
+      try {
+        const block = await client.getBlock({ blockNumber })
+        return { hash: block.hash, number: block.number }
+      } catch (error) {
+        if (error instanceof Error && /not found|could not be found/i.test(error.message)) return null
+        throw error
+      }
+    },
+    getBlockTransactions: async ({ blockNumber }) => {
+      try {
+        const block = await client.getBlock({ blockNumber, includeTransactions: true })
+        return {
+          hash: block.hash,
+          number: block.number,
+          transactions: block.transactions as unknown as import('./types.js').PublicTransaction[]
+        }
+      } catch (error) {
+        if (error instanceof Error && /not found|could not be found/i.test(error.message)) return null
+        throw error
+      }
+    },
     getTransactionReceipt: async ({ hash }) => {
       try {
         return await client.getTransactionReceipt({ hash })
@@ -119,8 +190,24 @@ export function createProductionReadClient(config: MatchSealWalletConfig): ReadC
         if (error instanceof Error && /not found|could not be found/i.test(error.message)) return null
         throw error
       }
+    },
+    getTransaction: async ({ hash }) => {
+      try {
+        return await client.getTransaction({ hash })
+      } catch (error) {
+        if (error instanceof Error && /not found|could not be found/i.test(error.message)) return null
+        throw error
+      }
     }
   }
+}
+
+export function createProductionReadClient(config: MatchSealWalletConfig): ReadClient {
+  return createReadClient(config.verificationRpcUrl)
+}
+
+export function createPrimaryReadClient(config: MatchSealWalletConfig): ReadClient {
+  return createReadClient(config.rpcUrl)
 }
 
 function sameAddress(actual: unknown, expected: Address): boolean {

@@ -46,6 +46,10 @@ function services() {
     draftIncident: vi.fn(async () => ({ needsHumanReview: true })),
     proposeReport: vi.fn(async () => ({ state: 'submitted' })),
     acceptReport: vi.fn(async () => ({ captain: 'home' })),
+    openDispute: vi.fn(async () => ({ reportHash: `0x${'a'.repeat(64)}` })),
+    resolveDispute: vi.fn(async () => ({ state: 'confirmed' })),
+    refundFixture: vi.fn(async () => ({ state: 'confirmed' })),
+    finalizeDisputeTimeout: vi.fn(async () => ({ state: 'confirmed' })),
     fundFixture: vi.fn(async () => ({ state: 'submitted' })),
     settleFixture: vi.fn(async () => ({ state: 'submitted' })),
     exportProof: vi.fn(async () => ({ canceled: false, fileName: 'matchseal-proof.json' })),
@@ -171,6 +175,24 @@ describe('main IPC', () => {
     expect(released).toEqual({ ok: true, value: { released: true } })
     expect(releasedAgain).toEqual({ ok: true, value: { released: true } })
     expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('isolates a destroyed-sender send race and removes the bad subscriber', async () => {
+    const test = harness()
+    let publish: ((event: Parameters<ReturnType<typeof services>['subscribe']>[0]) => void) | undefined
+    const unsubscribe = vi.fn()
+    const api = services()
+    api.subscribe.mockImplementation((callback) => {
+      publish = callback
+      return unsubscribe
+    })
+    test.sender.send.mockImplementationOnce(() => { throw new Error('destroyed during send') })
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+    await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
+
+    expect(() => publish?.({ type: 'snapshot-changed', fixtureId: 'fixture-1', eventCount: 2 })).not.toThrow()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(test.destructionListeners.size).toBe(0)
   })
 
   it('returns readiness detail without exposing native error data', async () => {

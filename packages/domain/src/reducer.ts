@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { canonicalBytes, canonicalizeEvents, computeContentRevisionHash } from './canonical.js'
 import {
   FixtureSchema,
+  isMatchContentEvent,
   MatchEventSchema,
   type Fixture,
   type MatchEvent,
@@ -19,6 +20,9 @@ export interface DisputeOutcome {
   readonly reportHash: string
   readonly resolutionEventId: string
   readonly settlementApproved: boolean
+  readonly outcome: 'PAY_REFEREE' | 'REFUND_ORGANIZER'
+  readonly reasonHash: string
+  readonly transactionHash: string
 }
 
 export interface FixtureState {
@@ -57,7 +61,7 @@ const matchContentEventTypes = new Set<MatchEventType>([
 
 function isEffectiveEvent(event: MatchEvent, supersededEventIds: ReadonlySet<string>): boolean {
   return event.writerRole === 'referee' &&
-    event.eventType !== 'correction' &&
+    isMatchContentEvent(event) &&
     !supersededEventIds.has(event.eventId)
 }
 
@@ -75,7 +79,6 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
   let homeAcceptance: string | null = null
   let awayAcceptance: string | null = null
   let unresolvedDisputeEventIds: string[] = []
-  let activeDisputeReportHash: string | null = null
   let disputeOutcome: DisputeOutcome | null = null
   let settlementReceiptEventId: string | null = null
 
@@ -102,7 +105,6 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
         homeAcceptance = null
         awayAcceptance = null
         unresolvedDisputeEventIds = []
-        activeDisputeReportHash = null
         disputeOutcome = null
         break
       case 'reportAcceptance':
@@ -116,21 +118,41 @@ function deriveState(fixture: Fixture, timeline: readonly MatchEvent[], supersed
         homeAcceptance = null
         awayAcceptance = null
         unresolvedDisputeEventIds = [...unresolvedDisputeEventIds, event.eventId]
-        activeDisputeReportHash = event.payload.reportHash
         disputeOutcome = null
         break
       case 'disputeResolution':
-        unresolvedDisputeEventIds = []
-        if (activeDisputeReportHash !== null) {
-          disputeOutcome = {
-            reportHash: activeDisputeReportHash,
-            resolutionEventId: event.eventId,
-            settlementApproved: event.payload.settlementApproved
-          }
-        }
-        activeDisputeReportHash = null
+        // Audit-only. A transaction-bound terminal receipt performs the atomic financial transition.
         break
       case 'settlementReceipt':
+        if (event.payload.action === 'resolveDispute') {
+          unresolvedDisputeEventIds = []
+          disputeOutcome = {
+            reportHash: event.payload.reportHash,
+            resolutionEventId: event.eventId,
+            settlementApproved: true,
+            outcome: 'PAY_REFEREE',
+            reasonHash: event.payload.reasonHash,
+            transactionHash: event.payload.transactionHash
+          }
+        }
+        settlementReceiptEventId = event.eventId
+        break
+      case 'organizerRefundReceipt':
+        if (event.payload.action === 'resolveDispute') {
+          unresolvedDisputeEventIds = []
+          disputeOutcome = {
+            reportHash: event.payload.reportHash,
+            resolutionEventId: event.eventId,
+            settlementApproved: false,
+            outcome: 'REFUND_ORGANIZER',
+            reasonHash: event.payload.reasonHash,
+            transactionHash: event.payload.transactionHash
+          }
+        }
+        settlementReceiptEventId = event.eventId
+        break
+      case 'disputeTimeoutReceipt':
+        unresolvedDisputeEventIds = []
         settlementReceiptEventId = event.eventId
         break
       case 'yellowCard':
@@ -234,14 +256,50 @@ function validateTransition(event: MatchEvent, state: FixtureState): void {
       if (state.unresolvedDisputeEventIds.length === 0) {
         throw new Error('DISPUTE_RESOLUTION_NOT_REQUIRED')
       }
+      if (event.payload.reportHash !== state.proposedReportHash) {
+        throw new Error('REPORT_HASH_MISMATCH')
+      }
       break
     case 'settlementReceipt':
       if (state.settlementReceiptEventId !== null) {
         throw new Error('SETTLEMENT_ALREADY_RECORDED')
       }
-      if (!deriveSettlementReadiness(state).ready) {
-        throw new Error('SETTLEMENT_NOT_READY')
+      if (event.payload.action === 'resolveDispute') {
+        if (event.payload.reportHash !== state.proposedReportHash) throw new Error('REPORT_HASH_MISMATCH')
+        if (state.unresolvedDisputeEventIds.length === 0 || state.disputeOutcome !== null) {
+          throw new Error('DISPUTE_RESOLUTION_NOT_REQUIRED')
+        }
+      } else {
+        if (!deriveSettlementReadiness(state).ready) throw new Error('SETTLEMENT_NOT_READY')
+        if (event.payload.reportHash !== state.proposedReportHash) throw new Error('REPORT_HASH_MISMATCH')
+        if (state.disputeOutcome !== null) throw new Error('SETTLEMENT_ACTION_MISMATCH')
       }
+      break
+    case 'organizerRefundReceipt':
+      if (state.settlementReceiptEventId !== null) {
+        throw new Error('SETTLEMENT_ALREADY_RECORDED')
+      }
+      if (!state.funded) {
+        throw new Error('REFUND_NOT_ALLOWED')
+      }
+      if (event.payload.action === 'resolveDispute') {
+        if (state.unresolvedDisputeEventIds.length === 0 || state.disputeOutcome !== null ||
+          event.payload.reportHash !== state.proposedReportHash) {
+          throw new Error('REFUND_OUTCOME_MISMATCH')
+        }
+      } else {
+        if (state.unresolvedDisputeEventIds.length > 0) throw new Error('DISPUTE_UNRESOLVED')
+        if (state.disputeOutcome !== null) throw new Error('REFUND_ACTION_MISMATCH')
+      }
+      break
+    case 'disputeTimeoutReceipt':
+      if (state.settlementReceiptEventId !== null) {
+        throw new Error('SETTLEMENT_ALREADY_RECORDED')
+      }
+      if (!state.funded || state.unresolvedDisputeEventIds.length === 0 || state.disputeOutcome !== null) {
+        throw new Error('DISPUTE_TIMEOUT_NOT_ALLOWED')
+      }
+      if (event.payload.reportHash !== state.proposedReportHash) throw new Error('REPORT_HASH_MISMATCH')
       break
     case 'fixtureFunded':
     case 'kickoff':

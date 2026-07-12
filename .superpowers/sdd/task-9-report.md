@@ -1,160 +1,91 @@
-# Task 9 Report: Secure Desktop Workflows
+# Task 9 Report: Desktop Remediation
 
 Date: 2026-07-12
-Baseline Task 9 commit: `aea0350`
-Fix commit target: `fix: complete secure desktop workflows`
-Scope: Task 9 only. No Task 10 UI work, wallet-internal rewrites, contract changes, QVAC package changes, or proof schema/manifest changes.
+Scope: `apps/desktop/**` plus minimal `packages/domain/**` event additions for explicit refund and dispute-timeout receipts.
+Commit: not created, per task instruction.
 
-## Public Preload API
+## Summary
 
-`window.matchseal` now exposes exactly these named methods:
+Implemented the desktop production integration fixes against the hardened wallet, P2P, proof, and protected-storage contracts.
 
-1. `createProfile(payload)`
-2. `getProfile(payload)`
-3. `createFixture(payload)`
-4. `createRoleInvite(payload)`
-5. `joinFixture(payload)`
-6. `appendEvent(payload)`
-7. `getSnapshot(payload)`
-8. `draftIncident(payload)`
-9. `proposeReport(payload)`
-10. `acceptReport(payload)`
-11. `fundFixture(payload)`
-12. `settleFixture(payload)`
-13. `exportProof(payload)`
-14. `subscribe(callback)`
+Key changes:
 
-There is still no generic `invoke`, `send`, channel router, path argument, calldata argument, ABI selector, or external-open primitive.
+- Profile creation now stores exactly one immutable `role-profile-v2` per Electron `userData` store.
+- Renderer-supplied wallet addresses were removed from profile creation; main generates the P2P identity, WDK recovery words, derives the WDK EVM address, stores secrets only in protected storage, and returns a public profile with required `walletAddress`.
+- Wallet creation now loads the active role profile recovery words, passes `verificationRpcUrl`, binds fixture config hash, and rejects role/address mismatches before reporting readiness.
+- Durable wallet journal records now use short base64url record IDs, strict parsing, nonce reservations, `getReservation`, create-if-absent storage admission, and state-regression rejection.
+- Desktop event appends now call P2P `appendLocalEvent` instead of constructing global predecessor/Lamport state in desktop.
+- Funding confirms `approveFunding` before `fund`; receipt confirmation passes the exact `VaultAction` into `waitForReceipt(action, hash)`.
+- Settlement verifies replicated dual-captain approval evidence and confirms the exact settle action before appending receipt evidence.
+- Added named strict APIs for `openDispute`, `resolveDispute`, `refundFixture`, and `finalizeDisputeTimeout`; reason text is hashed in main.
+- Proof export now builds a strict live fixture from the active canonical report, convergence hash, bounded peer acknowledgments, and wallet verified settlement evidence via `adaptProofBindings`.
+- Local resource paths now use `fileURLToPath`; Unicode, spaces, `#`, and `%` file paths are covered by test.
+- Shutdown no longer waits forever on a hung queue or unresolved service initialization promise; late resources are closed when they resolve.
+- Preload and main IPC expose only named methods and preserve one backing subscription per trusted main-frame `WebContents`.
 
-## What Changed
+## Changed Files
 
-- Independent protected local role profiles:
-  - each device stores only its own signing identity for a chosen role
-  - public profile surface is bounded to `role`, `signingPublicKey`, and optional `walletAddress`
-  - organizer fixture creation now consumes strict public profiles for referee/home/away and enforces pairwise distinct participant identities
-  - organizer invite creation moved to an explicit named API
-
-- Main-owned event drafting/signing:
-  - renderer submits only strict `EventDraft`
-  - main derives `eventId`, `createdAt`, `lamportTime`, and `previousEventHash`
-  - `createFixture` auto-appends `fixtureCreated`
-  - `fundFixture` appends `fixtureFunded` only after `waitForReceipt` confirms the returned hash
-  - `settleFixture` appends `settlementReceipt` only after `waitForReceipt` confirms the returned hash
-
-- Replicated approval evidence:
-  - domain `reportAcceptance` is now backward-compatible and can carry bounded public EIP-712 approval evidence
-  - captain approval signatures are embedded in replicated P2P events rather than private main-process memory
-  - settlement reconstructs typed data from the P2P log, recovers the signer independently, verifies fixture/report/vault/chain/action/nonces/deadlines/captain addresses, and only then calls typed settle
-  - desktop settlement now requires evidence-bearing acceptances even though domain reduction remains compatible with legacy acceptances
-
-- Live proof export:
-  - removed `userData/proof-source.json` dependency
-  - proof source is assembled from the live fixture snapshot, computed report hash, convergence status, peer-ack evidence, QVAC smoke metadata, configured vault/token/runtime values, and receipt evidence that `waitForReceipt` actually verified
-  - renderer still supplies no path; save location stays main-owned
-
-- Transactional lifecycle:
-  - desktop session allocation now builds new fixture sessions off to the side, swaps atomically, and tears old room-bound resources down in reverse order
-  - close is retry-safe, shared, and terminal
-  - methods after terminal close reject
-  - wallet sends now have a durable encrypted protected-storage action journal
-
-- Electron boundary hardening:
-  - preload bundle no longer emits `require("@matchseal/...")` or `require("zod")`
-  - IPC handlers are bound to the exact trusted `mainWindow.webContents` main frame
-  - explicit subscription release channel added
-  - permission request/check handlers default-deny
-  - navigation, redirects, frame navigation, and `window.open` are denied outside the approved renderer target
-  - preload transport errors reject with frozen plain public records only
-
-## Files
-
-- `apps/desktop/electron.vite.config.ts`
-- `apps/desktop/package.json`
-- `apps/desktop/tsconfig.json`
-- `apps/desktop/src/main/index.ts`
 - `apps/desktop/src/main/ipc.ts`
 - `apps/desktop/src/main/production.ts`
-- `apps/desktop/src/main/protected-storage.ts`
 - `apps/desktop/src/main/service-manager.ts`
-- `apps/desktop/src/main/window.ts`
 - `apps/desktop/src/preload/api.ts`
 - `apps/desktop/src/shared/contracts.ts`
-- `apps/desktop/test/contracts.test.ts`
 - `apps/desktop/test/ipc.test.ts`
 - `apps/desktop/test/preload.test.ts`
 - `apps/desktop/test/production.test.ts`
 - `apps/desktop/test/service-handlers.test.ts`
-- `apps/desktop/test/window.test.ts`
 - `packages/domain/src/events.ts`
-- `packages/domain/test/reducer.test.ts`
-- `packages/p2p/test/security.test.ts`
+- `packages/domain/src/policy.ts`
+- `packages/domain/src/reducer.ts`
 
-## TDD Coverage
+Pre-existing uncommitted `packages/wallet/**`, `packages/proof/**`, `package-lock.json`, and `assets/` changes were preserved and not edited.
 
-Focused desktop suite:
+## RED / GREEN Evidence
+
+1. Production profile and journal adapters
+   - RED: `npm test --workspace @matchseal/desktop -- production.test.ts service-handlers.test.ts`
+   - Observed failures: missing required profile `walletAddress`, legacy profile schema mismatch, BigInt journal serialization failure, missing nonce reservations, renderer wallet address forwarded, and old `waitForReceipt(hash)` behavior.
+   - GREEN: same command passed, 2 files / 13 tests.
+
+2. Named dispute/refund/timeout APIs
+   - RED: `npm test --workspace @matchseal/desktop -- preload.test.ts ipc.test.ts service-handlers.test.ts`
+   - Observed failures: missing preload methods and missing manager functions.
+   - GREEN: same command passed, 3 files / 23 tests.
+   - Domain reducer check: `npx vitest run packages/domain/test/reducer.test.ts` passed, 63 tests.
+
+3. P2P safe local append
+   - RED: `npm test --workspace @matchseal/desktop -- service-handlers.test.ts`
+   - Observed failures: desktop still called `room.sign` + `room.append`.
+   - GREEN: service-handler test passed after switching to `appendLocalEvent`, 12 tests.
+
+4. Unicode-safe file URL handling
+   - RED: `npm test --workspace @matchseal/desktop -- production.test.ts`
+   - Observed failure: `safeFileUrlPath` missing.
+   - GREEN: production test passed, 5 tests.
+
+5. Finite shutdown
+   - RED: `npm test --workspace @matchseal/desktop -- service-handlers.test.ts`
+   - Observed failure: close did not complete within 100ms when a queued assistant initialization hung.
+   - GREEN: service-handler test passed after bounded close change, 12 tests.
+
+Note: one accidental command, `npm test -- packages/domain/test/reducer.test.ts`, expanded through the root npm script, ran 16 root test files / 563 tests successfully, then failed only because the workspace desktop test filter could not find `packages/domain/test/reducer.test.ts`. The intended command was rerun as `npx vitest run packages/domain/test/reducer.test.ts` and passed.
+
+## Required Verification
 
 - `npm test --workspace @matchseal/desktop`
-- Result: 8 files passed, 60 tests passed, 0 failed
+  - Passed: 9 files, 82 tests.
+- `npx tsc -p apps/desktop/tsconfig.json --noEmit`
+  - Passed.
+- `npm run build --workspace @matchseal/desktop`
+  - Passed. This is the existing desktop build equivalent; there is no root `desktop:build` script.
+- `npm run typecheck`
+  - Passed.
+- `npm run typecheck` second pass
+  - Passed.
+- `git diff --check`
+  - Passed.
 
-New/expanded coverage includes:
+## Residual Limitations
 
-- named profile creation/read and named invite creation
-- strict event drafts and main-side signing
-- receipt-gated `fixtureFunded` / `settlementReceipt`
-- replicated approval evidence wiring
-- settlement verification from P2P log evidence instead of private approval maps
-- subscription release and trusted-sender enforcement
-- payload depth/size/uint256 bounds
-- preload plain-record error rejection
-- permission default-deny and navigation denial
-- protected profile persistence and durable action journal behavior
-
-Shared-layer coverage touched by the Task 9 changes:
-
-- `packages/domain/test/reducer.test.ts`
-- `packages/p2p/test/security.test.ts`
-
-## Verification
-
-- `npm run check` pass 1:
-  - runtime OK
-  - 16 root test files / 402 tests passed
-  - 8 desktop test files / 60 tests passed
-  - typecheck passed
-  - secret scan passed
-
-- `npm run check` pass 2:
-  - runtime OK
-  - 16 root test files / 402 tests passed
-  - 8 desktop test files / 60 tests passed
-  - typecheck passed
-  - secret scan passed
-
-- `npm run build --workspace @matchseal/desktop`:
-  - passed
-  - emitted `apps/desktop/out/main/index.js`
-  - emitted `apps/desktop/out/preload/index.cjs`
-  - emitted `apps/desktop/out/renderer/index.html`
-
-- Preload bundle inspection:
-  - `apps/desktop/out/preload/index.cjs` contains no `require("@matchseal/...")`
-  - `apps/desktop/out/preload/index.cjs` contains no `require("zod")`
-
-- Hidden sandbox smoke:
-  - command: `MATCHSEAL_PRELOAD_SMOKE=1 ./node_modules/.bin/electron apps/desktop/out/main/index.js`
-  - result: `{"hasMatchseal":true,"keys":["createProfile","getProfile","createFixture","createRoleInvite","joinFixture","appendEvent","getSnapshot","draftIncident","proposeReport","acceptReport","fundFixture","settleFixture","exportProof","subscribe"]}`
-
-- `npm audit --json`:
-  - 0 vulnerabilities
-
-- `npm run review:secrets`:
-  - `{"ok":true,"findings":[]}`
-
-- `git diff --check`:
-  - passed
-
-## Concerns
-
-1. The protected-storage implementation now fail-closes on unsupported platforms and resists symlink/root replacement, but Node does not expose a true `openat`-style API. The implementation therefore pins the protected directory by verified descriptor plus stable inode checks, then uses `O_NOFOLLOW` leaf opens and atomic replace from that pinned directory. That is materially stronger than the old path-based flow, but it is still bounded by Node’s filesystem primitives.
-2. Live proof export now derives from the active fixture state and verified receipts, but the proof schema still has no dedicated slot for funding receipts or raw convergence transcripts. Those signals are used to decide proof status, not emitted verbatim.
-3. The main bundle now intentionally inlines the internal workspace packages so the built Electron app can boot without TypeScript workspace resolution. That increases the main-process output size, but it removed the runtime import failure at the Electron boundary.
+- Protected storage still cannot claim native `openat` guarantees because Node does not expose them. The implementation uses owner/mode/no-follow checks, stable protected-directory identity checks, encrypted `O_EXCL` temporary files, same-directory hard-link create-if-absent, file fsync, and directory fsync, but the same-UID parent replacement limitation remains within Node’s filesystem model.
+- Existing unrelated wallet/proof/package-lock work remains in the worktree and must be reviewed by the parent before commit.

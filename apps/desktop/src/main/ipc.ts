@@ -40,6 +40,10 @@ export interface DesktopHandlers {
   draftIncident(payload: unknown): Promise<unknown>
   proposeReport(payload: unknown): Promise<unknown>
   acceptReport(payload: unknown): Promise<unknown>
+  openDispute(payload: unknown): Promise<unknown>
+  resolveDispute(payload: unknown): Promise<unknown>
+  refundFixture(payload: unknown): Promise<unknown>
+  finalizeDisputeTimeout(payload: unknown): Promise<unknown>
   fundFixture(payload: unknown): Promise<unknown>
   settleFixture(payload: unknown): Promise<unknown>
   exportProof(payload: unknown): Promise<unknown>
@@ -58,6 +62,10 @@ const METHOD_BY_CHANNEL = {
   [IPC_CHANNELS.draftIncident]: 'draftIncident',
   [IPC_CHANNELS.proposeReport]: 'proposeReport',
   [IPC_CHANNELS.acceptReport]: 'acceptReport',
+  [IPC_CHANNELS.openDispute]: 'openDispute',
+  [IPC_CHANNELS.resolveDispute]: 'resolveDispute',
+  [IPC_CHANNELS.refundFixture]: 'refundFixture',
+  [IPC_CHANNELS.finalizeDisputeTimeout]: 'finalizeDisputeTimeout',
   [IPC_CHANNELS.fundFixture]: 'fundFixture',
   [IPC_CHANNELS.settleFixture]: 'settleFixture',
   [IPC_CHANNELS.exportProof]: 'exportProof'
@@ -119,7 +127,11 @@ export function registerMatchSealIpc(
         const unsubscribeService = services.subscribe((message) => {
           const parsed = RendererEventSchema.safeParse(message)
           if (active && parsed.success && !trustedSender.isDestroyed()) {
-            trustedSender.send(IPC_CHANNELS.event, parsed.data)
+            try {
+              trustedSender.send(IPC_CHANNELS.event, parsed.data)
+            } catch {
+              releaseAll()
+            }
           }
         })
         subscription = {

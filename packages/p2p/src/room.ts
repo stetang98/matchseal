@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { randomBytes, createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { link, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import Autobase from 'autobase'
 import c from 'compact-encoding'
 import Corestore from 'corestore'
@@ -11,6 +11,7 @@ import { z } from 'zod'
 import {
   FixtureSchema,
   MatchEventSchema,
+  MatchEventTypeSchema,
   MatchRoleSchema,
   canonicalBytes,
   emptyFixtureState,
@@ -55,11 +56,22 @@ import { RecoveringSerialQueue } from './queue.js'
 const RoleOrder: readonly MatchRole[] = ['organizer', 'referee', 'homeCaptain', 'awayCaptain']
 const MetadataFilename = '.matchseal-room.json'
 const JoinMetadataFilename = '.matchseal-join.json'
+const LocalAppendOutboxDirectory = '.matchseal-local-append-outbox'
 const DefaultLocalAppendTimeoutMs = 5_000
 const MaxLocalAppendTimeoutMs = 60_000
 const FinalLocalAppendObservationTimeoutMs = 1_000
 
 class LocalAppendObservationTimeout extends Error {}
+
+async function roomAbortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return operation
+  if (signal.aborted) throw new Error('ROOM_INITIALIZATION_ABORTED')
+  return new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(new Error('ROOM_INITIALIZATION_ABORTED'))
+    signal.addEventListener('abort', abort, { once: true })
+    operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
 
 async function withinLocalAppendBudget<T>(operation: Promise<T>, budgetMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -115,8 +127,10 @@ export interface CreateRoomOptions {
   readonly role: 'organizer'
   readonly signingIdentity: SigningIdentity
   readonly storage: string
+  readonly lifecycle?: RoomAllocationLifecycle
   readonly testHooks?: {
     readonly afterMetadata?: () => void | Promise<void>
+    readonly afterAllocation?: () => void | Promise<void>
     readonly afterInitialize?: () => void | Promise<void>
     readonly beforeReconnect?: (context: { readonly base: Autobase<unknown, MatchView> }) => void | Promise<void>
     readonly localAppendNow?: () => number
@@ -133,6 +147,12 @@ export interface JoinRoomOptions {
   readonly signingIdentity: SigningIdentity
   readonly storage: string
   readonly timeoutMs?: number
+  readonly lifecycle?: RoomAllocationLifecycle
+}
+
+export interface RoomAllocationLifecycle {
+  readonly signal?: AbortSignal
+  readonly onAllocated?: (resource: { close(): Promise<void> }) => void
 }
 
 export interface InviteOptions { readonly role: Exclude<MatchRole, 'organizer'>; readonly expiresAt: number }
@@ -173,6 +193,40 @@ export interface AppendLocalEventOptions {
   readonly timeoutMs?: number
 }
 
+export interface LocalEventReservationDraft {
+  readonly eventType: MatchEvent['eventType']
+  readonly staticPayload?: Readonly<Record<string, unknown>>
+  readonly dynamicTransactionHash?: boolean
+}
+
+export interface LocalAppendOperationDraft {
+  readonly operationKey: string
+  readonly operationBaseKey?: string
+  readonly attemptGeneration?: number
+  readonly walletAction?: Readonly<Record<string, unknown>>
+  readonly actionFingerprint: string
+  readonly events: readonly LocalEventReservationDraft[]
+}
+
+export interface LocalAppendOperationStatus {
+  readonly operationKey: string
+  readonly operationBaseKey: string
+  readonly attemptGeneration: number
+  readonly walletAction: Readonly<Record<string, unknown>>
+  readonly actionFingerprint: string
+  readonly status: 'pending' | 'completed' | 'cancelled' | 'reverted'
+  readonly reservations: readonly LocalAppendReservation[]
+}
+
+export interface LocalAppendReservation {
+  readonly eventId: string
+  readonly eventType: MatchEvent['eventType']
+  readonly createdAt: string
+  readonly lamportTime: number
+  readonly previousEventHash: string | null
+  materialize(dynamicPayload?: { readonly transactionHash: string }, options?: AppendLocalEventOptions): Promise<MatchEvent>
+}
+
 export interface ConvergenceExpectation {
   readonly convergenceHash?: string
   readonly eventCount?: number
@@ -198,6 +252,7 @@ export type MatchRoomLocalAppendErrorCode =
   | 'LOCAL_APPEND_LAMPORT_EXHAUSTED'
   | 'LOCAL_APPEND_MISSING'
   | 'LOCAL_APPEND_QUARANTINED'
+  | 'LOCAL_APPEND_RESERVATION_PENDING'
   | 'LOCAL_APPEND_TIMEOUT'
 
 export class MatchRoomLocalAppendError extends Error {
@@ -217,9 +272,95 @@ export class MatchRoomLocalAppendError extends Error {
   }
 }
 
+const OperationKeySchema = z.string().min(1).max(256).regex(/^[\x21-\x7e]+$/)
+const ActionFingerprintSchema = z.string().regex(/^0x[0-9a-f]{64}$/)
+const StaticPayloadSchema = z.record(z.string(), z.unknown()).optional()
+const LocalAppendOperationDraftSchema = z.object({
+  operationKey: OperationKeySchema,
+  operationBaseKey: OperationKeySchema,
+  attemptGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  walletAction: z.record(z.string(), z.unknown()).refine(isBoundedJson),
+  actionFingerprint: ActionFingerprintSchema,
+  events: z.array(z.object({
+    eventType: MatchEventTypeSchema,
+    staticPayload: StaticPayloadSchema,
+    dynamicTransactionHash: z.boolean().optional().default(false)
+  }).strict()).min(1).max(4)
+}).strict()
+const LocalAppendReservationRecordSchema = z.object({
+  index: z.number().int().min(0).max(3),
+  eventId: MatchEventSchema.options[0].shape.eventId,
+  eventType: MatchEventTypeSchema,
+  createdAt: z.string().min(1).max(128),
+  staticPayload: StaticPayloadSchema,
+  dynamicTransactionHash: z.boolean(),
+  event: MatchEventSchema.optional(),
+  lamportTime: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  previousEventHash: z.string().regex(/^0x[0-9a-f]{64}$/).nullable(),
+  writerPublicKey: z.string().min(1).max(512),
+  writerRole: MatchRoleSchema
+}).strict()
+
+type LocalAppendReservationRecord = z.infer<typeof LocalAppendReservationRecordSchema>
+
+const LocalAppendReservationFileSchema = z.object({
+  version: z.literal(3),
+  operationKey: OperationKeySchema,
+  operationBaseKey: OperationKeySchema,
+  attemptGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  walletAction: z.record(z.string(), z.unknown()).refine(isBoundedJson),
+  actionFingerprint: ActionFingerprintSchema,
+  requestFingerprint: ActionFingerprintSchema,
+  reservations: z.array(LocalAppendReservationRecordSchema).max(16)
+}).strict()
+
+type LocalAppendReservationFile = z.infer<typeof LocalAppendReservationFileSchema>
+
+const LocalAppendCancellationSchema = z.object({
+  version: z.literal(2),
+  headIndex: z.number().int().min(0),
+  operationKey: OperationKeySchema,
+  operationBaseKey: OperationKeySchema,
+  attemptGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  actionFingerprint: ActionFingerprintSchema,
+  walletProof: z.object({
+    actionId: z.string().regex(/^0x[0-9a-f]{64}$/),
+    operationFingerprint: ActionFingerprintSchema,
+    state: z.literal('cancelled')
+  }).strict()
+}).strict()
+
+const LocalAppendFailureSchema = z.object({
+  version: z.literal(1),
+  headIndex: z.number().int().min(0),
+  operationKey: OperationKeySchema,
+  operationBaseKey: OperationKeySchema,
+  attemptGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  actionFingerprint: ActionFingerprintSchema,
+  walletProof: z.object({
+    actionId: z.string().regex(/^0x[0-9a-f]{64}$/),
+    operationFingerprint: ActionFingerprintSchema,
+    state: z.literal('reverted'),
+    transactionHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/)
+  }).strict()
+}).strict()
+
+const LocalAppendStepSchema = z.object({
+  version: z.literal(2),
+  headIndex: z.number().int().min(0),
+  stepIndex: z.number().int().min(0).max(3),
+  operationKey: OperationKeySchema,
+  operationBaseKey: OperationKeySchema,
+  attemptGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  actionFingerprint: ActionFingerprintSchema,
+  eventId: MatchEventSchema.options[0].shape.eventId,
+  eventHash: ActionFingerprintSchema
+}).strict()
+
 export class MatchRoom {
   readonly #store: Corestore
   readonly #base: Autobase<unknown, MatchView>
+  readonly #storage: string
   readonly role: MatchRole
   readonly signingPublicKey: string
   readonly #signingIdentity: SigningIdentity
@@ -240,6 +381,7 @@ export class MatchRoom {
   private constructor(options: {
     store: Corestore
     base: Autobase<unknown, MatchView>
+    storage: string
     role: MatchRole
     signingIdentity: SigningIdentity
     capabilitySecret: Buffer | null
@@ -252,6 +394,7 @@ export class MatchRoom {
   }) {
     this.#store = options.store
     this.#base = options.base
+    this.#storage = options.storage
     this.role = options.role
     this.signingPublicKey = options.signingIdentity.publicKey
     this.#signingIdentity = options.signingIdentity
@@ -280,9 +423,18 @@ export class MatchRoom {
       apply: applyRoomCommands
     })
     let room: MatchRoom | null = null
+    let allocatedClose: Promise<void> | null = null
+    const allocated = {
+      close: () => {
+        allocatedClose ??= closeAllocated(base, store)
+        return allocatedClose
+      }
+    }
     try {
-      await base.ready()
-      await refreshBaseView(base)
+      options.lifecycle?.onAllocated?.(allocated)
+      await roomAbortable(Promise.resolve(options.testHooks?.afterAllocation?.()), options.lifecycle?.signal)
+      await roomAbortable(base.ready(), options.lifecycle?.signal)
+      await roomAbortable(refreshBaseView(base), options.lifecycle?.signal)
       const metadataPath = join(options.storage, MetadataFilename)
       let metadata: HostMetadata
       let encodedMetadata: string | null = null
@@ -308,10 +460,11 @@ export class MatchRoom {
         metadata = parsed.data
       }
       if (metadata.bootstrapKey !== base.key.toString('hex')) throw new Error('STORAGE_ROOM_MISMATCH')
-      await options.testHooks?.afterMetadata?.()
+      await roomAbortable(Promise.resolve(options.testHooks?.afterMetadata?.()), options.lifecycle?.signal)
       room = new MatchRoom({
         store,
         base,
+        storage: options.storage,
         role: options.role,
         signingIdentity: options.signingIdentity,
         capabilitySecret: Buffer.from(metadata.capabilitySecret, 'base64url'),
@@ -328,18 +481,18 @@ export class MatchRoom {
           fixture: serializeFixture(options.fixture),
           hostWriterKey: base.local.key.toString('hex')
         })
-        await waitFor(async () => {
+        await roomAbortable(waitFor(async () => {
           await refreshBaseView(base)
           return (await base.view.get('meta/init')) !== null
-        }, 5_000)
+        }, 5_000), options.lifecycle?.signal)
       }
-      await options.testHooks?.afterInitialize?.()
-      await options.testHooks?.beforeReconnect?.({ base })
-      await room.reconnect()
+      await roomAbortable(Promise.resolve(options.testHooks?.afterInitialize?.()), options.lifecycle?.signal)
+      await roomAbortable(Promise.resolve(options.testHooks?.beforeReconnect?.({ base })), options.lifecycle?.signal)
+      await roomAbortable(room.reconnect(), options.lifecycle?.signal)
       return room
     } catch (error) {
       if (room !== null) await Promise.allSettled([room.close()])
-      else await closeAllocated(base, store)
+      else await allocated.close()
       throw error
     }
   }
@@ -361,9 +514,17 @@ export class MatchRoom {
       apply: applyRoomCommands
     })
     let room: MatchRoom | null = null
+    let allocatedClose: Promise<void> | null = null
+    const allocated = {
+      close: () => {
+        allocatedClose ??= closeAllocated(base, store)
+        return allocatedClose
+      }
+    }
     try {
-      await base.ready()
-      await refreshBaseView(base)
+      options.lifecycle?.onAllocated?.(allocated)
+      await roomAbortable(base.ready(), options.lifecycle?.signal)
+      await roomAbortable(refreshBaseView(base), options.lifecycle?.signal)
       const metadataPath = join(options.storage, JoinMetadataFilename)
       const metadata = await readJoinMetadata(metadataPath)
       const expired = Date.now() > opened.expiresAt
@@ -377,6 +538,7 @@ export class MatchRoom {
       room = new MatchRoom({
         store,
         base,
+        storage: options.storage,
         role: opened.role,
         signingIdentity: options.signingIdentity,
         capabilitySecret: null,
@@ -386,12 +548,12 @@ export class MatchRoom {
         fixtureId: opened.fixture.fixtureId,
         swarmIdentity: randomBytes(32)
       })
-      await room.reconnect()
+      await roomAbortable(room.reconnect(), options.lifecycle?.signal)
       if (!base.writable) {
-        await waitFor(async () => {
+        await roomAbortable(waitFor(async () => {
           await refreshBaseView(base)
           return base.writable
-        }, options.timeoutMs ?? 15_000)
+        }, options.timeoutMs ?? 15_000), options.lifecycle?.signal)
         room.#pendingAdmission = null
       }
       const admitted = await admissionMetadata(base, opened, options.invite, options.signingIdentity)
@@ -401,7 +563,7 @@ export class MatchRoom {
       return room
     } catch (error) {
       if (room !== null) await Promise.allSettled([room.close()])
-      else await closeAllocated(base, store)
+      else await allocated.close()
       throw error
     }
   }
@@ -517,6 +679,13 @@ export class MatchRoom {
       })
     }
     return this.#localAppendQueue.enqueue(async () => {
+      const pending = await this.#activeLocalAppendOperation()
+      if (pending !== null) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: draft.eventId,
+          reason: pending.operation.operationKey
+        })
+      }
       const context = await this.#deriveLocalAppendContext()
       if (context.maxLamportTime === Number.MAX_SAFE_INTEGER) {
         throw new MatchRoomLocalAppendError('LOCAL_APPEND_LAMPORT_EXHAUSTED', { eventId: draft.eventId })
@@ -528,6 +697,301 @@ export class MatchRoom {
       } as EventDraft)
       await this.append(event)
       return this.#waitForAcceptedLocalEvent(event, timeoutMs)
+    })
+  }
+
+  async reserveLocalEvents(request: LocalAppendOperationDraft): Promise<readonly LocalAppendReservation[]> {
+    this.#assertOpen()
+    if (request.events.length < 1 || request.events.length > 4) {
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_INVALID_TIMEOUT', {
+        eventId: 'local-append-reservation',
+        reason: 'INVALID_RESERVATION_COUNT'
+      })
+    }
+    return this.#localAppendQueue.enqueue(async () => {
+      const normalized = LocalAppendOperationDraftSchema.parse({
+        ...request,
+        operationBaseKey: request.operationBaseKey ?? request.operationKey,
+        attemptGeneration: request.attemptGeneration ?? 0,
+        walletAction: request.walletAction ?? { kind: 'legacy', operationKey: request.operationKey }
+      })
+      const isLegacy = normalized.walletAction['kind'] === 'legacy'
+      if (!isLegacy && normalized.operationKey !==
+        `${normalized.operationBaseKey}:attempt:${normalized.attemptGeneration}`) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: normalized.operationKey,
+          reason: 'ATTEMPT_KEY_MISMATCH'
+        })
+      }
+      const requestFingerprint = `0x${createHash('sha256').update(canonicalBytes(normalized)).digest('hex')}`
+      const heads = await this.#readLocalAppendOperations()
+      const prior = heads.find(({ operation }) => operation.operationKey === normalized.operationKey)
+      if (prior !== undefined) {
+        if (prior.operation.actionFingerprint !== normalized.actionFingerprint ||
+          prior.operation.requestFingerprint !== requestFingerprint) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+            eventId: normalized.operationKey,
+            reason: 'OPERATION_REUSE_MISMATCH'
+          })
+        }
+        return prior.operation.reservations.map((record) => this.#reservationFacade(prior.index, prior.operation, record))
+      }
+      const priorAttempts = heads.filter(({ operation }) =>
+        operation.operationBaseKey === normalized.operationBaseKey)
+      const latestAttempt = priorAttempts.at(-1)
+      if (!isLegacy && (latestAttempt === undefined
+        ? normalized.attemptGeneration !== 0
+        : normalized.attemptGeneration !== latestAttempt.operation.attemptGeneration + 1)) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: normalized.operationKey,
+          reason: 'ATTEMPT_GENERATION_MISMATCH'
+        })
+      }
+      if (latestAttempt !== undefined && await this.#operationStatus(latestAttempt) === 'pending') {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: normalized.operationKey,
+          reason: latestAttempt.operation.operationKey
+        })
+      }
+      const active = await this.#activeLocalAppendOperation(heads)
+      if (active !== null) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: normalized.operationKey,
+          reason: active.operation.operationKey
+        })
+      }
+
+      const context = await this.#deriveLocalAppendContext()
+      let maxLamportTime = context.maxLamportTime
+      let previousEventHash = context.previousEventHash
+      const records: LocalAppendReservationRecord[] = []
+      for (const [index, draft] of normalized.events.entries()) {
+        if (maxLamportTime === Number.MAX_SAFE_INTEGER) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_LAMPORT_EXHAUSTED', { eventId: normalized.operationKey })
+        }
+        if (draft.dynamicTransactionHash && index !== normalized.events.length - 1) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+            eventId: normalized.operationKey,
+            reason: 'UNHASHABLE_RESERVED_PREDECESSOR'
+          })
+        }
+        const staticPayload = draft.staticPayload ?? {}
+        if (draft.dynamicTransactionHash && Object.hasOwn(staticPayload, 'transactionHash')) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+            eventId: normalized.operationKey,
+            reason: 'DYNAMIC_FIELD_ALREADY_STATIC'
+          })
+        }
+        const eventId = `outbox-${createHash('sha256')
+          .update(`${this.#fixtureId}:${this.role}:${normalized.operationKey}:${index}`)
+          .digest('hex')}`
+        const createdAt = new Date().toISOString()
+        const lamportTime = maxLamportTime + 1
+        const event = draft.dynamicTransactionHash
+          ? undefined
+          : this.sign({
+            eventId,
+            eventType: draft.eventType,
+            createdAt,
+            payload: staticPayload,
+            lamportTime,
+            previousEventHash
+          } as EventDraft)
+        const record = LocalAppendReservationRecordSchema.parse({
+          index,
+          eventId,
+          eventType: draft.eventType,
+          createdAt,
+          ...(Object.keys(staticPayload).length === 0 ? {} : { staticPayload }),
+          dynamicTransactionHash: draft.dynamicTransactionHash,
+          ...(event === undefined ? {} : { event }),
+          lamportTime,
+          previousEventHash,
+          writerPublicKey: this.signingPublicKey,
+          writerRole: this.role
+        })
+        records.push(record)
+        maxLamportTime = lamportTime
+        if (event !== undefined) previousEventHash = this.eventHash(event)
+      }
+      const operation = LocalAppendReservationFileSchema.parse({
+        version: 3,
+        operationKey: normalized.operationKey,
+        operationBaseKey: normalized.operationBaseKey,
+        attemptGeneration: normalized.attemptGeneration,
+        walletAction: normalized.walletAction,
+        actionFingerprint: normalized.actionFingerprint,
+        requestFingerprint,
+        reservations: records
+      })
+      const index = heads.length
+      const admission = await this.#writeImmutableOutboxFile(this.#operationFilename(index), operation)
+      if (admission === 'exists') {
+        const raced = (await this.#readLocalAppendOperations()).find(({ operation: candidate }) =>
+          candidate.operationKey === normalized.operationKey)
+        if (raced !== undefined && raced.operation.actionFingerprint === normalized.actionFingerprint &&
+          raced.operation.requestFingerprint === requestFingerprint) {
+          return raced.operation.reservations.map((record) => this.#reservationFacade(raced.index, raced.operation, record))
+        }
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: normalized.operationKey,
+          reason: 'COMPETING_OPERATION'
+        })
+      }
+      return records.map((record) => this.#reservationFacade(index, operation, record))
+    })
+  }
+
+  async cancelLocalEvents(
+    operationKey: string,
+    actionFingerprint: string,
+    walletProof: {
+      readonly actionId: string
+      readonly operationFingerprint?: string
+      readonly state: 'cancelled'
+    }
+  ): Promise<void> {
+    this.#assertOpen()
+    await this.#localAppendQueue.enqueue(async () => {
+      const existingHead = (await this.#readLocalAppendOperations()).find(({ operation }) =>
+        operation.operationKey === operationKey)
+      if (existingHead !== undefined && await this.#operationStatus(existingHead) === 'cancelled') {
+        const existing = await this.#readAndValidateCancellation(existingHead)
+        if (existing?.actionFingerprint === actionFingerprint && existing.walletProof.actionId === walletProof.actionId &&
+          existing.walletProof.operationFingerprint === (walletProof.operationFingerprint ?? actionFingerprint)) return
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'CANCELLATION_CONFLICT'
+        })
+      }
+      const active = await this.#activeLocalAppendOperation()
+      if (active === null || active.operation.operationKey !== operationKey ||
+        active.operation.actionFingerprint !== actionFingerprint) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'CANCELLATION_OPERATION_MISMATCH'
+        })
+      }
+      const firstIncomplete = await this.#firstIncompleteReservation(active)
+      if (firstIncomplete !== 0) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'CANCELLATION_AFTER_MATERIALIZATION'
+        })
+      }
+      const cancellation = LocalAppendCancellationSchema.parse({
+        version: 2,
+        headIndex: active.index,
+        operationKey,
+        operationBaseKey: active.operation.operationBaseKey,
+        attemptGeneration: active.operation.attemptGeneration,
+        actionFingerprint,
+        walletProof: {
+          ...walletProof,
+          operationFingerprint: walletProof.operationFingerprint ?? actionFingerprint
+        }
+      })
+      if (cancellation.walletProof.operationFingerprint !== actionFingerprint) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'CANCELLATION_FINGERPRINT_MISMATCH'
+        })
+      }
+      const filename = this.#cancellationFilename(active.index)
+      const admission = await this.#writeImmutableOutboxFile(filename, cancellation)
+      if (admission === 'exists') {
+        const existing = await this.#readOutboxFile(filename)
+        if (existing === null || JSON.stringify(LocalAppendCancellationSchema.parse(JSON.parse(existing))) !==
+          JSON.stringify(cancellation)) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+            eventId: operationKey,
+            reason: 'CANCELLATION_CONFLICT'
+          })
+        }
+      }
+    })
+  }
+
+  async failLocalEvents(
+    operationKey: string,
+    actionFingerprint: string,
+    walletProof: {
+      readonly actionId: string
+      readonly operationFingerprint: string
+      readonly state: 'reverted'
+      readonly transactionHash: string
+    }
+  ): Promise<void> {
+    this.#assertOpen()
+    await this.#localAppendQueue.enqueue(async () => {
+      const existingHead = (await this.#readLocalAppendOperations()).find(({ operation }) =>
+        operation.operationKey === operationKey)
+      if (existingHead !== undefined && await this.#operationStatus(existingHead) === 'reverted') {
+        const existing = await this.#readAndValidateFailure(existingHead)
+        if (existing?.actionFingerprint === actionFingerprint && existing.walletProof.actionId === walletProof.actionId &&
+          existing.walletProof.operationFingerprint === walletProof.operationFingerprint &&
+          existing.walletProof.transactionHash.toLowerCase() === walletProof.transactionHash.toLowerCase()) return
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'FAILURE_CONFLICT'
+        })
+      }
+      const active = await this.#activeLocalAppendOperation()
+      if (active === null || active.operation.operationKey !== operationKey ||
+        active.operation.actionFingerprint !== actionFingerprint ||
+        walletProof.operationFingerprint !== actionFingerprint) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'FAILURE_OPERATION_MISMATCH'
+        })
+      }
+      if (await this.#firstIncompleteReservation(active) !== 0) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: operationKey,
+          reason: 'FAILURE_AFTER_MATERIALIZATION'
+        })
+      }
+      const failure = LocalAppendFailureSchema.parse({
+        version: 1,
+        headIndex: active.index,
+        operationKey,
+        operationBaseKey: active.operation.operationBaseKey,
+        attemptGeneration: active.operation.attemptGeneration,
+        actionFingerprint,
+        walletProof
+      })
+      const filename = this.#failureFilename(active.index)
+      const admission = await this.#writeImmutableOutboxFile(filename, failure)
+      if (admission === 'exists') {
+        const existing = await this.#readAndValidateFailure(active)
+        if (JSON.stringify(existing) !== JSON.stringify(failure)) {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+            eventId: operationKey,
+            reason: 'FAILURE_CONFLICT'
+          })
+        }
+      }
+    })
+  }
+
+  async loadLocalEventOperation(operationBaseKey: string): Promise<LocalAppendOperationStatus | null> {
+    this.#assertOpen()
+    return this.#localAppendQueue.enqueue(async () => {
+      OperationKeySchema.parse(operationBaseKey)
+      const matches = (await this.#readLocalAppendOperations()).filter(({ operation }) =>
+        operation.operationBaseKey === operationBaseKey)
+      const latest = matches.at(-1)
+      if (latest === undefined) return null
+      return Object.freeze({
+        operationKey: latest.operation.operationKey,
+        operationBaseKey: latest.operation.operationBaseKey,
+        attemptGeneration: latest.operation.attemptGeneration,
+        walletAction: latest.operation.walletAction,
+        actionFingerprint: latest.operation.actionFingerprint,
+        status: await this.#operationStatus(latest),
+        reservations: latest.operation.reservations.map((record) =>
+          this.#reservationFacade(latest.index, latest.operation, record))
+      })
     })
   }
 
@@ -678,6 +1142,328 @@ export class MatchRoom {
   #assertOpen(): void {
     if (this.#closed) throw new Error('ROOM_CLOSED')
     if (this.#networkError !== null) throw new Error('P2P_NETWORK_ERROR', { cause: this.#networkError })
+  }
+
+  #outboxPath(): string {
+    return join(this.#storage, LocalAppendOutboxDirectory)
+  }
+
+  #operationFilename(index: number): string {
+    return `head-${index.toString(10).padStart(6, '0')}.json`
+  }
+
+  #stepFilename(index: number, step: number): string {
+    return `head-${index.toString(10).padStart(6, '0')}-step-${step.toString(10).padStart(2, '0')}.json`
+  }
+
+  #cancellationFilename(index: number): string {
+    return `head-${index.toString(10).padStart(6, '0')}-cancel.json`
+  }
+
+  #failureFilename(index: number): string {
+    return `head-${index.toString(10).padStart(6, '0')}-failed.json`
+  }
+
+  async #readOutboxFile(filename: string): Promise<string | null> {
+    try {
+      return await readFile(join(this.#outboxPath(), filename), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+        eventId: 'local-append-outbox',
+        reason: 'OUTBOX_READ_FAILED'
+      })
+    }
+  }
+
+  async #writeImmutableOutboxFile(filename: string, value: unknown): Promise<'inserted' | 'exists'> {
+    const outbox = this.#outboxPath()
+    const created = await mkdir(outbox, { recursive: true, mode: 0o700 })
+    if (created !== undefined) {
+      const parent = await open(dirname(outbox), 'r')
+      try { await parent.sync() } finally { await parent.close() }
+    }
+    const temporaryPath = join(outbox, `.${filename}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`)
+    const finalPath = join(outbox, filename)
+    const contents = `${JSON.stringify(value)}\n`
+    let directory: import('node:fs/promises').FileHandle | null = null
+    let temporaryCreated = false
+    try {
+      await writeFile(temporaryPath, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      temporaryCreated = true
+      const handle = await open(temporaryPath, 'r')
+      try { await handle.sync() } finally { await handle.close() }
+      try {
+        await link(temporaryPath, finalPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'exists'
+        throw error
+      }
+      directory = await open(outbox, 'r')
+      await directory.sync()
+      return 'inserted'
+    } finally {
+      let cleanupError: unknown
+      if (temporaryCreated) {
+        try {
+          await rm(temporaryPath)
+          directory ??= await open(outbox, 'r')
+          await directory.sync()
+        } catch (error) {
+          cleanupError = error
+        }
+      }
+      try {
+        await directory?.close()
+      } catch (error) {
+        cleanupError ??= error
+      }
+      if (cleanupError !== undefined) throw cleanupError
+    }
+  }
+
+  async #readLocalAppendOperations(): Promise<Array<{ readonly index: number; readonly operation: LocalAppendReservationFile }>> {
+    let entries: string[]
+    try {
+      entries = await readdir(this.#outboxPath())
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const heads = entries.filter((entry) => /^head-[0-9]{6}\.json$/.test(entry)).toSorted()
+    const operations: Array<{ readonly index: number; readonly operation: LocalAppendReservationFile }> = []
+    for (const [expectedIndex, filename] of heads.entries()) {
+      const index = Number(filename.slice(5, 11))
+      if (index !== expectedIndex) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: 'local-append-outbox',
+          reason: 'OUTBOX_SEQUENCE_GAP'
+        })
+      }
+      const encoded = await this.#readOutboxFile(filename)
+      try {
+        const decoded: unknown = JSON.parse(encoded ?? '')
+        if (!isBoundedJson(decoded)) throw new Error('invalid')
+        operations.push({ index, operation: LocalAppendReservationFileSchema.parse(decoded) })
+      } catch {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: filename,
+          reason: 'OUTBOX_INVALID'
+        })
+      }
+    }
+    return operations
+  }
+
+  async #firstIncompleteReservation(head: { readonly index: number; readonly operation: LocalAppendReservationFile }): Promise<number> {
+    for (let index = 0; index < head.operation.reservations.length; index += 1) {
+      const encoded = await this.#readOutboxFile(this.#stepFilename(head.index, index))
+      if (encoded === null) return index
+      let marker: z.infer<typeof LocalAppendStepSchema>
+      try {
+        marker = LocalAppendStepSchema.parse(JSON.parse(encoded))
+      } catch {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: head.operation.operationKey,
+          reason: 'STEP_MARKER_INVALID'
+        })
+      }
+      const reservation = head.operation.reservations[index]
+      if (reservation === undefined || marker.headIndex !== head.index || marker.stepIndex !== index ||
+        marker.operationKey !== head.operation.operationKey ||
+        marker.operationBaseKey !== head.operation.operationBaseKey ||
+        marker.attemptGeneration !== head.operation.attemptGeneration ||
+        marker.actionFingerprint !== head.operation.actionFingerprint || marker.eventId !== reservation.eventId) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: head.operation.operationKey,
+          reason: 'STEP_MARKER_INVALID'
+        })
+      }
+      const snapshot = await this.#snapshot({ acknowledgeLocalWriter: false })
+      const accepted = snapshot.events.find((event) => event.eventId === marker.eventId)
+      if (accepted === undefined || this.eventHash(accepted) !== marker.eventHash) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: marker.eventId,
+          reason: 'STEP_MARKER_EVENT_MISMATCH'
+        })
+      }
+    }
+    return head.operation.reservations.length
+  }
+
+  async #readAndValidateCancellation(
+    head: { readonly index: number; readonly operation: LocalAppendReservationFile }
+  ): Promise<z.infer<typeof LocalAppendCancellationSchema> | null> {
+    const encoded = await this.#readOutboxFile(this.#cancellationFilename(head.index))
+    if (encoded === null) return null
+    try {
+      const marker = LocalAppendCancellationSchema.parse(JSON.parse(encoded))
+      if (marker.headIndex !== head.index || marker.operationKey !== head.operation.operationKey ||
+        marker.operationBaseKey !== head.operation.operationBaseKey ||
+        marker.attemptGeneration !== head.operation.attemptGeneration ||
+        marker.actionFingerprint !== head.operation.actionFingerprint ||
+        marker.walletProof.operationFingerprint !== head.operation.actionFingerprint) throw new Error('mismatch')
+      return marker
+    } catch {
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+        eventId: head.operation.operationKey,
+        reason: 'CANCELLATION_MARKER_INVALID'
+      })
+    }
+  }
+
+  async #readAndValidateFailure(
+    head: { readonly index: number; readonly operation: LocalAppendReservationFile }
+  ): Promise<z.infer<typeof LocalAppendFailureSchema> | null> {
+    const encoded = await this.#readOutboxFile(this.#failureFilename(head.index))
+    if (encoded === null) return null
+    try {
+      const marker = LocalAppendFailureSchema.parse(JSON.parse(encoded))
+      if (marker.headIndex !== head.index || marker.operationKey !== head.operation.operationKey ||
+        marker.operationBaseKey !== head.operation.operationBaseKey ||
+        marker.attemptGeneration !== head.operation.attemptGeneration ||
+        marker.actionFingerprint !== head.operation.actionFingerprint ||
+        marker.walletProof.operationFingerprint !== head.operation.actionFingerprint) throw new Error('mismatch')
+      return marker
+    } catch {
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+        eventId: head.operation.operationKey,
+        reason: 'FAILURE_MARKER_INVALID'
+      })
+    }
+  }
+
+  async #operationStatus(
+    head: { readonly index: number; readonly operation: LocalAppendReservationFile }
+  ): Promise<LocalAppendOperationStatus['status']> {
+    if (await this.#readAndValidateCancellation(head) !== null) return 'cancelled'
+    if (await this.#readAndValidateFailure(head) !== null) return 'reverted'
+    return await this.#firstIncompleteReservation(head) === head.operation.reservations.length
+      ? 'completed'
+      : 'pending'
+  }
+
+  async #activeLocalAppendOperation(
+    heads: Array<{ readonly index: number; readonly operation: LocalAppendReservationFile }> = []
+  ): Promise<{ readonly index: number; readonly operation: LocalAppendReservationFile } | null> {
+    const operations = heads.length === 0 ? await this.#readLocalAppendOperations() : heads
+    let active: { readonly index: number; readonly operation: LocalAppendReservationFile } | null = null
+    for (const operation of operations) {
+      if (await this.#operationStatus(operation) !== 'pending') continue
+      if (active !== null || operation.index !== operations.length - 1) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId: operation.operation.operationKey,
+          reason: 'OUTBOX_NON_HEAD_ACTIVE'
+        })
+      }
+      active = operation
+    }
+    return active
+  }
+
+  #reservationFacade(
+    headIndex: number,
+    operation: LocalAppendReservationFile,
+    record: LocalAppendReservationRecord
+  ): LocalAppendReservation {
+    return Object.freeze({
+      eventId: record.eventId,
+      eventType: record.eventType,
+      createdAt: record.createdAt,
+      lamportTime: record.lamportTime,
+      previousEventHash: record.previousEventHash,
+      materialize: async (payload?: { readonly transactionHash: string }, options: AppendLocalEventOptions = {}) =>
+        this.#materializeLocalAppendReservation(headIndex, operation, record.index, payload, options)
+    })
+  }
+
+  async #materializeLocalAppendReservation(
+    headIndex: number,
+    operation: LocalAppendReservationFile,
+    reservationIndex: number,
+    payload: { readonly transactionHash: string } | undefined,
+    options: AppendLocalEventOptions
+  ): Promise<MatchEvent> {
+    this.#assertOpen()
+    const eventId = operation.reservations[reservationIndex]?.eventId ?? operation.operationKey
+    const timeoutMs = options.timeoutMs ?? DefaultLocalAppendTimeoutMs
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MaxLocalAppendTimeoutMs) {
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_INVALID_TIMEOUT', { eventId, reason: 'INVALID_TIMEOUT' })
+    }
+    return this.#localAppendQueue.enqueue(async () => {
+      const heads = await this.#readLocalAppendOperations()
+      const head = heads[headIndex]
+      if (head === undefined || head.operation.operationKey !== operation.operationKey ||
+        head.operation.actionFingerprint !== operation.actionFingerprint ||
+        head.operation.requestFingerprint !== operation.requestFingerprint) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', { eventId, reason: 'OPERATION_MISMATCH' })
+      }
+      const status = await this.#operationStatus(head)
+      if (status === 'cancelled' || status === 'reverted') {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId,
+          reason: 'OPERATION_TERMINAL'
+        })
+      }
+      const record = head.operation.reservations[reservationIndex]
+      if (record === undefined) {
+        const snapshot = await this.snapshot()
+        const accepted = snapshot.events.find((event) => event.eventId === eventId)
+        if (accepted !== undefined) return accepted
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_MISSING', { eventId, reason: 'RESERVATION_MISSING' })
+      }
+      const firstIncomplete = await this.#firstIncompleteReservation(head)
+      if (firstIncomplete !== reservationIndex) {
+        if (firstIncomplete > reservationIndex) {
+          const snapshot = await this.snapshot()
+          const accepted = snapshot.events.find((event) => event.eventId === eventId)
+          if (accepted !== undefined) return accepted
+        }
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_RESERVATION_PENDING', {
+          eventId,
+          reason: 'NON_HEAD_MATERIALIZATION'
+        })
+      }
+      if (record.dynamicTransactionHash) {
+        if (payload === undefined || Object.keys(payload).toSorted().join(',') !== 'transactionHash') {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', { eventId, reason: 'DYNAMIC_PAYLOAD_MISMATCH' })
+        }
+      } else if (payload !== undefined) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', { eventId, reason: 'UNEXPECTED_DYNAMIC_PAYLOAD' })
+      }
+      const finalPayload = record.dynamicTransactionHash
+        ? { ...(record.staticPayload ?? {}), transactionHash: payload!.transactionHash }
+        : (record.staticPayload ?? {})
+      const event = record.event ?? this.sign({
+        eventId: record.eventId,
+        eventType: record.eventType,
+        createdAt: record.createdAt,
+        payload: finalPayload,
+        lamportTime: record.lamportTime,
+        previousEventHash: record.previousEventHash
+      } as EventDraft)
+      const parsed = MatchEventSchema.parse(event)
+      if (parsed.eventId !== record.eventId || parsed.eventType !== record.eventType ||
+        parsed.lamportTime !== record.lamportTime || parsed.previousEventHash !== record.previousEventHash ||
+        parsed.writerRole !== record.writerRole || normalizeSignerIdentity(parsed.writerPublicKey) !==
+          normalizeSignerIdentity(record.writerPublicKey)) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', { eventId, reason: 'RESERVATION_EVENT_MISMATCH' })
+      }
+      await this.append(parsed)
+      const accepted = await this.#waitForAcceptedLocalEvent(parsed, timeoutMs)
+      await this.#writeImmutableOutboxFile(this.#stepFilename(headIndex, reservationIndex), {
+        version: 2,
+        headIndex,
+        stepIndex: reservationIndex,
+        operationKey: operation.operationKey,
+        operationBaseKey: operation.operationBaseKey,
+        attemptGeneration: operation.attemptGeneration,
+        actionFingerprint: operation.actionFingerprint,
+        eventId,
+        eventHash: this.eventHash(accepted)
+      })
+      return accepted
+    })
   }
 
   async #deriveLocalAppendContext(): Promise<{ previousEventHash: string | null; maxLamportTime: number }> {

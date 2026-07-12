@@ -6,14 +6,17 @@ import { keccak256, type Address, type Hex } from 'viem'
 import {
   MAX_CONFIGURED_FEE,
   MatchSealWallet,
+  WalletError,
   createGuardedRpcBoundary,
   validateWalletConfig,
   writeProofAfterGuard,
   type ActionJournal,
+  type ActionNonceReservation,
   type ActionJournalRecord,
   type MatchSealWalletConfig,
   type ReadClient,
   type VaultAction,
+  type WalletDependencies,
   type WdkAccount,
   type WdkRuntime
 } from '../src/index.js'
@@ -33,16 +36,19 @@ const H = {
   reason: `0x${'55'.repeat(32)}`,
   tx: `0x${'77'.repeat(32)}`,
   second: `0x${'78'.repeat(32)}`,
+  block: `0x${'99'.repeat(32)}`,
   signature: `0x${'66'.repeat(65)}`,
   code: '0x6001'
 } as const satisfies Record<string, Hex>
 const ZERO = `0x${'00'.repeat(32)}` as Hex
 const baseTime = 2_000_000_000n
+const MAX_UINT256 = (2n ** 256n) - 1n
 
 function config(overrides: Partial<MatchSealWalletConfig> = {}): MatchSealWalletConfig {
   return {
     chainId: 11_155_111,
     rpcUrl: 'https://rpc.sepolia.example',
+    verificationRpcUrl: 'https://verify.sepolia.example',
     vaultAddress: A.vault,
     assetAddress: A.asset,
     expectedRuntimeHash: keccak256(H.code),
@@ -65,15 +71,36 @@ function config(overrides: Partial<MatchSealWalletConfig> = {}): MatchSealWallet
 class Journal implements ActionJournal {
   readonly durability = 'durable' as const
   readonly records = new Map<Hex, ActionJournalRecord>()
-  fail: 'get' | 'admit' | 'update' | undefined
+  readonly reservations = new Map<string, ActionNonceReservation>()
+  fail: 'get' | 'getReservation' | 'admit' | 'update' | undefined
+
+  async getReservation(request: {
+    readonly account: Address
+    readonly chainId: number
+    readonly nonce: bigint
+  }) {
+    if (this.fail === 'getReservation') throw new Error('journal reservation secret')
+    return this.reservations.get(this.#reservationKey(request.account, request.chainId, request.nonce)) ?? null
+  }
 
   async get(id: Hex) {
     if (this.fail === 'get') throw new Error('journal secret')
     return this.records.get(id) ?? null
   }
 
-  async admit(record: ActionJournalRecord) {
+  async admit(
+    record: ActionJournalRecord,
+    reservation?: ActionNonceReservation
+  ) {
     if (this.fail === 'admit') throw new Error('journal secret')
+    if (reservation !== undefined) {
+      const key = this.#reservationKey(reservation.account, reservation.chainId, reservation.nonce)
+      const existingReservation = this.reservations.get(key)
+      if (existingReservation !== undefined && existingReservation.actionFingerprint !== reservation.actionFingerprint) {
+        throw Object.assign(new Error('conflicting reservation'), { code: 'CONFLICTING_ACTION' })
+      }
+      this.reservations.set(key, existingReservation ?? reservation)
+    }
     const existing = this.records.get(record.actionId)
     if (existing !== undefined) return { inserted: false, record: existing }
     this.records.set(record.actionId, record)
@@ -85,6 +112,10 @@ class Journal implements ActionJournal {
     const current = this.records.get(id)
     if (current === undefined) throw new Error('missing')
     this.records.set(id, { ...current, ...update })
+  }
+
+  #reservationKey(account: Address, chainId: number, nonce: bigint): string {
+    return `${account.toLowerCase()}:${chainId}:${nonce.toString()}`
   }
 }
 
@@ -129,13 +160,20 @@ async function subject(options: SubjectOptions = {}) {
   const reader: ReadClient = {
     getChainId: vi.fn(async () => 11_155_111), getCode: vi.fn(async () => H.code),
     readContract: vi.fn(async ({ functionName }) => values[functionName]),
+    estimateGas: vi.fn(async () => 1_000n),
     getPendingTransactionCount: vi.fn(async () => 7n),
+    getLatestTransactionCount: vi.fn(async () => 7n),
     getLatestBlockTimestamp: vi.fn(async () => times.length > 1 ? times.shift()! : times[0]!),
-    getTransactionReceipt: vi.fn(async () => options.publicReceipt as never ?? null)
+    getBlockNumber: vi.fn(async () => 135n),
+    getBlock: vi.fn(async () => ({ hash: H.block, number: 123n })),
+    getBlockTransactions: vi.fn(async ({ blockNumber }) => ({ hash: H.block, number: blockNumber, transactions: [] })),
+    getTransactionReceipt: vi.fn(async () => options.publicReceipt as never ?? null),
+    getTransaction: vi.fn(async () => null)
   }
   const journal = options.journal
   const wallet = await MatchSealWallet.create(config(), {
     createWdk: async () => ({ runtime, account }), createReadClient: () => reader,
+    createPrimaryReadClient: () => reader,
     recoverTypedDataAddress: vi.fn(async () => options.accountAddress ?? A.organizer),
     now: () => baseTime, ...(journal === undefined ? {} : { actionJournal: journal })
   })
@@ -143,20 +181,55 @@ async function subject(options: SubjectOptions = {}) {
 }
 
 describe('immutable configuration and fee bounds', () => {
+  it('publishes and disposes a provisional WDK runtime when initialization aborts before account readiness', async () => {
+    const controller = new AbortController()
+    const dispose = vi.fn()
+    const runtime: WdkRuntime = { dispose, getFeeRates: vi.fn() }
+    let allocated!: () => void
+    const allocation = new Promise<void>((resolve) => { allocated = resolve })
+    const dependencies = {
+      createWdk: async (_config: unknown, lifecycle: { onRuntimeAllocated?: (value: WdkRuntime) => void }) => {
+        lifecycle.onRuntimeAllocated?.(runtime)
+        allocated()
+        return new Promise(() => {})
+      },
+      createReadClient: vi.fn(),
+      createPrimaryReadClient: vi.fn(),
+      recoverTypedDataAddress: vi.fn(),
+      now: () => baseTime
+    } as unknown as WalletDependencies
+    const onRuntimeAllocated = vi.fn()
+    const pending = MatchSealWallet.create(config(), dependencies, {
+      signal: controller.signal,
+      onRuntimeAllocated
+    })
+    await allocation
+    controller.abort()
+
+    await expect(Promise.race([
+      pending,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('wallet abort timeout')), 100))
+    ])).rejects.toMatchObject({ code: 'INITIALIZATION_FAILED' })
+    expect(onRuntimeAllocated).toHaveBeenCalledWith(runtime)
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
   it('returns a normalized recursively frozen clone', () => {
     const candidate = config({ rpcUrl: 'https://rpc.sepolia.example/' })
     const validated = validateWalletConfig(candidate)
     expect(validated).not.toBe(candidate)
     expect(Object.isFrozen(validated)).toBe(true)
     Object.assign(candidate, {
-      rpcUrl: 'https://mutated.example', vaultAddress: A.asset, assetAddress: A.vault,
+      rpcUrl: 'https://mutated.example', verificationRpcUrl: 'https://mutated-verify.example',
+      vaultAddress: A.asset, assetAddress: A.vault,
       expectedRuntimeHash: H.report, organizer: A.referee, referee: A.organizer,
       homeCaptain: A.away, awayCaptain: A.home, fixtureId: H.reason,
       fixtureConfigHash: H.report, fee: 9n, disputeDeadline: 9n, resolutionDeadline: 10n,
       maxFeePerGas: 9n, maxTotalFee: 9n, recoveryWords: 'mutated'
     })
     expect(validated).toMatchObject({
-      rpcUrl: 'https://rpc.sepolia.example/', vaultAddress: A.vault, assetAddress: A.asset,
+      rpcUrl: 'https://rpc.sepolia.example/', verificationRpcUrl: 'https://verify.sepolia.example/',
+      vaultAddress: A.vault, assetAddress: A.asset,
       organizer: A.organizer, referee: A.referee, homeCaptain: A.home, awayCaptain: A.away,
       expectedRuntimeHash: keccak256(H.code), fixtureId: H.fixture, fixtureConfigHash: H.fixtureConfig,
       fee: 1_000_000n, disputeDeadline: baseTime + 100n, resolutionDeadline: baseTime + 200n,
@@ -193,12 +266,38 @@ describe('durable action journal', () => {
     expect(send).toHaveBeenCalledOnce()
   })
 
-  it.each(['get', 'admit', 'update'] as const)('fails closed when journal %s fails', async (failure) => {
+  it.each(['get', 'getReservation', 'admit', 'update'] as const)('fails closed when journal %s fails', async (failure) => {
     const journal = new Journal()
     journal.fail = failure
     const { wallet, send } = await subject({ journal })
     await expect(wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
     expect(send).toHaveBeenCalledTimes(failure === 'update' ? 1 : 0)
+  })
+
+  it.each([
+    ['createdAt', -1n],
+    ['createdAt', MAX_UINT256 + 1n],
+    ['updatedAt', -1n],
+    ['updatedAt', MAX_UINT256 + 1n],
+    ['actionId', '0x12'],
+    ['actionFingerprint', ZERO]
+  ] as const)('rejects malformed reservation %s without leaking storage values', async (field, value) => {
+    const journal = new Journal()
+    const { wallet } = await subject({ journal })
+    await wallet.sendVaultAction({ kind: 'fund' })
+    const [key, reservation] = [...journal.reservations.entries()][0]!
+    journal.reservations.set(key, { ...reservation, [field]: value } as ActionNonceReservation)
+    await expect(wallet.reconcileVaultAction({ kind: 'fund' }))
+      .rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
+  })
+
+  it('preserves intentional WalletErrors thrown by reservation storage', async () => {
+    const journal = new Journal()
+    const { wallet } = await subject({ journal })
+    await wallet.sendVaultAction({ kind: 'fund' })
+    journal.getReservation = vi.fn(async () => { throw new WalletError('CONFLICTING_ACTION') })
+    await expect(wallet.reconcileVaultAction({ kind: 'fund' }))
+      .rejects.toMatchObject({ code: 'CONFLICTING_ACTION' })
   })
 
   it('sanitizes malformed journal records and never broadcasts', async () => {
@@ -208,6 +307,41 @@ describe('durable action journal', () => {
     await expect(wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
     expect(send).not.toHaveBeenCalled()
   })
+
+  it('recomputes action-specific destination, nonce bounds, fee caps, and reservation relationships on every load', async () => {
+    const journal = new Journal()
+    const { wallet } = await subject({ journal, reads: { allowance: 0n } })
+    await wallet.sendVaultAction({ kind: 'approveFunding', amount: 1_000_000n })
+    const [record] = [...journal.records.values()]
+    const [key, reservation] = [...journal.reservations.entries()][0]!
+    if (record === undefined) throw new Error('missing record')
+
+    journal.records.set(record.actionId, {
+      ...record,
+      destination: A.vault,
+      preBroadcastPendingNonce: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+      gasLimit: 1_001n
+    })
+    journal.reservations.set(key, { ...reservation, actionFingerprint: H.reason })
+
+    await expect(wallet.reconcileVaultAction({ kind: 'approveFunding', amount: 1_000_000n }))
+      .rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
+  })
+
+  it.each(['contractFixtureId', 'fixtureConfigHash'] as const)(
+    'rejects a restarted journal whose %s no longer matches the verified admission config',
+    async (field) => {
+      const journal = new Journal()
+      const { wallet } = await subject({ journal })
+      await wallet.sendVaultAction({ kind: 'fund' })
+      const record = [...journal.records.values()][0]
+      if (record === undefined) throw new Error('missing record')
+      journal.records.set(record.actionId, { ...record, [field]: H.reason })
+
+      await expect(wallet.reconcileVaultAction({ kind: 'fund' }))
+        .rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
+    }
+  )
 
   it('treats an all-zero WDK result hash as terminal unknown', async () => {
     const journal = new Journal()
@@ -224,7 +358,9 @@ describe('durable action journal', () => {
       first.wallet.sendVaultAction({ kind: 'fund' }), second.wallet.sendVaultAction({ kind: 'fund' })
     ])
     expect(first.send.mock.calls.length + second.send.mock.calls.length).toBe(1)
-    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(2)
+    expect(results.map((result) => result.status === 'fulfilled' ? result.value.state : 'rejected').sort())
+      .toEqual(['submitted', 'unknown'])
   })
 })
 
@@ -248,27 +384,33 @@ describe('chain-time admission boundaries', () => {
     [settle(baseTime + 101n), baseTime + 101n, validState, false],
     [settle(baseTime + 99n), baseTime + 99n, validState, true],
     [settle(baseTime + 98n), baseTime + 99n, validState, false],
-    [{ kind: 'openDispute', reasonHash: H.reason } as VaultAction, baseTime + 99n, validState, true],
-    [{ kind: 'openDispute', reasonHash: H.reason } as VaultAction, baseTime + 100n, validState, false],
-    [{ kind: 'openDispute', reasonHash: H.reason } as VaultAction, baseTime + 101n, validState, false],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'openDispute', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
+      baseTime + 99n, validState, true],
+    [{ kind: 'openDispute', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
+      baseTime + 100n, validState, false],
+    [{ kind: 'openDispute', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
+      baseTime + 101n, validState, false],
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 99n, { ...validState, disputed: true }, false],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 100n, { ...validState, disputed: true }, true],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 101n, { ...validState, disputed: true }, true],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 199n, { ...validState, disputed: true }, true],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 200n, { ...validState, disputed: true }, false],
-    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason } as VaultAction,
+    [{ kind: 'resolveDispute', outcome: 'PAY_REFEREE', reasonHash: H.reason, expectedReportHash: H.report } as VaultAction,
       baseTime + 201n, { ...validState, disputed: true }, false],
     [{ kind: 'refund' } as VaultAction, baseTime + 99n, validState, false],
     [{ kind: 'refund' } as VaultAction, baseTime + 100n, validState, true],
     [{ kind: 'refund' } as VaultAction, baseTime + 101n, validState, true],
-    [{ kind: 'finalizeDisputeTimeout' } as VaultAction, baseTime + 199n, { ...validState, disputed: true }, false],
-    [{ kind: 'finalizeDisputeTimeout' } as VaultAction, baseTime + 200n, { ...validState, disputed: true }, true],
-    [{ kind: 'finalizeDisputeTimeout' } as VaultAction, baseTime + 201n, { ...validState, disputed: true }, true]
+    [{ kind: 'finalizeDisputeTimeout', expectedReportHash: H.report } as VaultAction,
+      baseTime + 199n, { ...validState, disputed: true }, false],
+    [{ kind: 'finalizeDisputeTimeout', expectedReportHash: H.report } as VaultAction,
+      baseTime + 200n, { ...validState, disputed: true }, true],
+    [{ kind: 'finalizeDisputeTimeout', expectedReportHash: H.report } as VaultAction,
+      baseTime + 201n, { ...validState, disputed: true }, true]
   ])('matches contract window %#', async (action, timestamp, reads, allowed) => {
     const journal = new Journal()
     const accountAddress = action.kind === 'proposeReport' ? A.referee
@@ -290,8 +432,8 @@ describe('chain-time admission boundaries', () => {
     const run = await subject({ journal, times: [baseTime + 99n, baseTime + 100n] })
     await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'ACTION_NOT_ALLOWED' })
     expect(run.send).not.toHaveBeenCalled()
-    expect([...journal.records.values()][0]).toMatchObject({ state: 'unknown' })
-    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
+    expect([...journal.records.values()][0]).toMatchObject({ state: 'cancelled' })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).resolves.toMatchObject({ state: 'cancelled' })
     expect(run.send).not.toHaveBeenCalled()
   })
 
@@ -315,8 +457,8 @@ describe('chain-time admission boundaries', () => {
     await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'ACTION_NOT_ALLOWED' })
     expect(run.send).not.toHaveBeenCalled()
     expect(quoteCount).toBe(2)
-    expect([...journal.records.values()][0]).toMatchObject({ state: 'unknown' })
-    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
+    expect([...journal.records.values()][0]).toMatchObject({ state: 'cancelled' })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).resolves.toMatchObject({ state: 'cancelled' })
   })
 })
 
@@ -332,8 +474,10 @@ describe('receipt identity and captain validation', () => {
     [H.tx, { hash: H.tx, status: 1 }, { transactionHash: ZERO, status: 'success' }],
     [H.tx, { hash: H.tx, status: 'success' }, { transactionHash: H.tx, status: 'success' }]
   ])('rejects invalid receipt identity/status %#', async (requested, wdkReceipt, publicReceipt) => {
-    const run = await subject({ wdkReceipt, publicReceipt })
-    await expect(run.wallet.waitForReceipt(requested as Hex)).rejects.toMatchObject({ code: 'RECEIPT_MISMATCH' })
+    const run = await subject({ journal: new Journal(), wdkReceipt, publicReceipt })
+    await expect(run.wallet.sendVaultAction({ kind: 'fund' })).resolves.toMatchObject({ hash: H.tx })
+    await expect(run.wallet.waitForReceipt({ kind: 'fund' }, requested as Hex))
+      .rejects.toMatchObject({ code: 'RECEIPT_MISMATCH' })
   })
 
   it('rejects an invalid captain before RPC or signing', async () => {
@@ -362,7 +506,8 @@ describe('lifecycle disposal', () => {
       createWdk: async () => { throw Object.assign(new Error('primary secret'), {
         partialRuntime: { dispose, getFeeRates: vi.fn() }
       }) },
-      createReadClient: vi.fn(), recoverTypedDataAddress: vi.fn(), now: () => baseTime
+      createReadClient: vi.fn(), createPrimaryReadClient: vi.fn(),
+      recoverTypedDataAddress: vi.fn(), now: () => baseTime
     })).rejects.toMatchObject({ code: 'INITIALIZATION_FAILED' })
     expect(dispose).toHaveBeenCalledOnce()
   })

@@ -1,10 +1,12 @@
+import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 
 import {
   ACCEPT_REPORT_ACTION,
   FixtureSchema,
   approvalTypedData,
-  buildMatchReport,
+  canonicalBytes,
   computeFixtureConfigurationHash,
   computeReportHash,
   deriveSettlementReadiness,
@@ -14,8 +16,14 @@ import {
   type MatchEvent,
   type MatchRole
 } from '@matchseal/domain'
-import { summarizeProof, type ReceiptEvidence } from '@matchseal/proof'
-import type { ApprovalEvidence, ApprovalRequest, VaultAction } from '@matchseal/wallet'
+import { adaptProofBindings, summarizeProof, type ReceiptEvidence } from '@matchseal/proof'
+import {
+  snapshotVaultAction,
+  type ApprovalEvidence,
+  type ApprovalRequest,
+  type VaultAction,
+  type VerifiedActionEvidence
+} from '@matchseal/wallet'
 import type { Address, Hex } from 'viem'
 
 import {
@@ -34,6 +42,8 @@ interface ApprovalContextDetails extends Omit<ApprovalRequest, 'captain' | 'repo
   readonly chainIdNumber: number
   readonly assetAddress: Address
   readonly runtimeCodeHash: Hex
+  readonly organizer: Address
+  readonly referee: Address
   readonly homeCaptain: Address
   readonly awayCaptain: Address
 }
@@ -47,13 +57,59 @@ interface RoomSnapshotLike {
   readonly peerAckCount: number
   readonly converged: boolean
   readonly events: readonly MatchEvent[]
-  readonly peerAcknowledgments?: readonly unknown[]
+  readonly report?: import('@matchseal/domain').MatchReport | null
+  readonly peerAcknowledgments?: readonly { readonly writerKey: string; readonly convergenceHash: string }[]
+}
+
+interface ReservedLocalEventLike {
+  readonly eventId: string
+  readonly eventType: MatchEvent['eventType']
+  readonly lamportTime: number
+  readonly previousEventHash: string | null
+  materialize(payload?: { readonly transactionHash: string }): Promise<MatchEvent>
 }
 
 interface RoomFacade {
   readonly role: MatchRole
   readonly signingPublicKey: string
   append(event: unknown): Promise<void>
+  appendLocalEvent(draft: Omit<MatchEvent, 'fixtureId' | 'writerPublicKey' | 'writerRole' | 'signature' | 'lamportTime' | 'previousEventHash'>): Promise<MatchEvent>
+  reserveLocalEvents(request: {
+    readonly operationKey: string
+    readonly operationBaseKey?: string
+    readonly attemptGeneration?: number
+    readonly walletAction?: Readonly<Record<string, unknown>>
+    readonly actionFingerprint: string
+    readonly events: ReadonlyArray<{
+      readonly eventType: MatchEvent['eventType']
+      readonly staticPayload?: Readonly<Record<string, unknown>>
+      readonly dynamicTransactionHash?: boolean
+    }>
+  }): Promise<readonly ReservedLocalEventLike[]>
+  cancelLocalEvents(
+    operationKey: string,
+    actionFingerprint: string,
+    walletProof: {
+      readonly actionId: string
+      readonly operationFingerprint?: string
+      readonly state: 'cancelled'
+    }
+  ): Promise<void>
+  failLocalEvents?(operationKey: string, actionFingerprint: string, walletProof: {
+    readonly actionId: string
+    readonly operationFingerprint: string
+    readonly state: 'reverted'
+    readonly transactionHash: string
+  }): Promise<void>
+  loadLocalEventOperation?(operationBaseKey: string): Promise<{
+    readonly operationKey: string
+    readonly operationBaseKey: string
+    readonly attemptGeneration: number
+    readonly walletAction: Readonly<Record<string, unknown>>
+    readonly actionFingerprint: string
+    readonly status: 'pending' | 'completed' | 'cancelled' | 'reverted'
+    readonly reservations: readonly ReservedLocalEventLike[]
+  } | null>
   snapshot(): Promise<RoomSnapshotLike>
   sign(draft: Omit<MatchEvent, 'fixtureId' | 'writerPublicKey' | 'writerRole' | 'signature'>): MatchEvent
   eventHash(event: MatchEvent): string
@@ -68,15 +124,38 @@ interface AssistantFacade {
   close(): Promise<void>
 }
 
+interface CloseableFacade { close(): Promise<void> }
+
 interface WalletActionState {
+  readonly actionId?: Hex
   readonly state: string
   readonly hash?: Hex
+  readonly evidence?: VerifiedActionEvidence
+}
+
+interface ReservedFinancialOperation {
+  readonly operationBaseKey: string
+  readonly operationKey: string
+  readonly actionFingerprint: Hex
+  readonly attemptGeneration: number
+  readonly action: VaultAction
+  readonly reservations: readonly ReservedLocalEventLike[]
 }
 
 interface WalletFacade {
-  status(): { readonly readiness: string }
+  status(): { readonly readiness: string; readonly address?: Address }
+  verifyReadiness(): Promise<{
+    readonly readiness: 'ready'
+    readonly allowance: {
+      readonly exact: boolean
+      readonly sufficient: boolean
+      readonly amount?: bigint
+      readonly required?: bigint
+    }
+  }>
   sendVaultAction(action: VaultAction): Promise<WalletActionState>
-  waitForReceipt(hash: Hex): Promise<WalletActionState>
+  waitForReceipt(action: VaultAction, hash: Hex): Promise<WalletActionState>
+  reconcileVaultAction(action: VaultAction): Promise<WalletActionState>
   signApproval(input: ApprovalRequest): Promise<ApprovalEvidence>
   close(): Promise<void>
 }
@@ -88,17 +167,23 @@ interface RoomFactoryOptions {
   readonly signingIdentity: SigningIdentityRecord
   readonly fixture?: Fixture
   readonly invite?: string
+  readonly signal?: AbortSignal
+  readonly onCreated?: (room: CloseableFacade) => void | (() => void)
 }
 
 export interface ManagerDependencies {
   readonly userData: string
-  readonly createProfile: (role: MatchRole, walletAddress?: Address) => Promise<RoleProfile>
+  readonly createProfile: (role: MatchRole) => Promise<RoleProfile>
   readonly getProfile: (role: MatchRole) => Promise<RoleProfile | null>
   readonly loadSigningIdentity: (role: MatchRole) => Promise<SigningIdentityRecord | null>
   readonly fixtureFromInvite: (invite: string) => Promise<Fixture>
   readonly createRoom: (options: RoomFactoryOptions) => Promise<RoomFacade>
   readonly createAssistant: () => Promise<AssistantFacade>
-  readonly createWallet: (fixture: Fixture) => Promise<WalletFacade>
+  readonly createWallet: (
+    fixture: Fixture,
+    role: MatchRole,
+    lifecycle?: { readonly signal: AbortSignal; readonly onCreated: (wallet: CloseableFacade) => void | (() => void) }
+  ) => Promise<WalletFacade>
   readonly readProofTemplate: () => Promise<Record<string, unknown>>
   readonly readQvacSmoke: () => Promise<Record<string, unknown> | null>
   readonly p2pSdkVersion: () => Promise<string>
@@ -121,9 +206,10 @@ export interface ManagerDependencies {
 }
 
 interface VerifiedReceiptRecord {
-  readonly purpose: 'funding' | 'settlement'
+  readonly purpose: 'funding' | 'settlement' | 'dispute' | 'refund' | 'timeout'
   readonly txHash: Hex
   readonly verifiedAt: string
+  readonly evidence?: VerifiedActionEvidence
 }
 
 interface FixtureSession {
@@ -168,6 +254,96 @@ function roleForCaptain(captain: 'home' | 'away'): 'homeCaptain' | 'awayCaptain'
   return captain === 'home' ? 'homeCaptain' : 'awayCaptain'
 }
 
+function reasonHash(reason: string): Hex {
+  return `0x${createHash('sha256').update(reason, 'utf8').digest('hex')}`
+}
+
+function actionWithGeneration(action: VaultAction, attemptGeneration: number): VaultAction {
+  return snapshotVaultAction({ ...action, attemptGeneration } as VaultAction)
+}
+
+function reportHashForStoredAction(action: VaultAction): Hex | undefined {
+  switch (action.kind) {
+    case 'proposeReport': return action.expectedReportHash ?? action.reportHash
+    case 'settle': return action.expectedReportHash ?? action.homeApproval.reportHash
+    case 'openDispute':
+    case 'resolveDispute':
+    case 'finalizeDisputeTimeout': return action.expectedReportHash
+    default: return undefined
+  }
+}
+
+function walletActionMaterial(action: VaultAction): Readonly<Record<string, unknown>> {
+  const snapshot = snapshotVaultAction(action)
+  return JSON.parse(JSON.stringify(snapshot, (_key, value: unknown) =>
+    typeof value === 'bigint' ? value.toString(10) : value)) as Record<string, unknown>
+}
+
+function walletActionFromMaterial(material: Readonly<Record<string, unknown>>): VaultAction {
+  const generation = material['attemptGeneration']
+  const common = { attemptGeneration: generation }
+  let candidate: VaultAction
+  switch (material['kind']) {
+    case 'approveFunding':
+      candidate = { kind: 'approveFunding', amount: BigInt(String(material['amount'])), ...common } as VaultAction
+      break
+    case 'fund':
+    case 'refund':
+      candidate = { kind: material['kind'], ...common } as VaultAction
+      break
+    case 'proposeReport':
+      candidate = {
+        kind: 'proposeReport',
+        reportHash: material['reportHash'],
+        expectedReportHash: material['expectedReportHash'],
+        ...common
+      } as VaultAction
+      break
+    case 'openDispute':
+      candidate = {
+        kind: 'openDispute', reasonHash: material['reasonHash'],
+        expectedReportHash: material['expectedReportHash'], ...common
+      } as VaultAction
+      break
+    case 'resolveDispute':
+      candidate = {
+        kind: 'resolveDispute', outcome: material['outcome'], reasonHash: material['reasonHash'],
+        expectedReportHash: material['expectedReportHash'], ...common
+      } as VaultAction
+      break
+    case 'finalizeDisputeTimeout':
+      candidate = {
+        kind: 'finalizeDisputeTimeout', expectedReportHash: material['expectedReportHash'], ...common
+      } as VaultAction
+      break
+    case 'settle': {
+      const reviveApproval = (value: unknown) => {
+        const approval = value as Record<string, unknown>
+        return {
+          reportHash: approval['reportHash'], nonce: BigInt(String(approval['nonce'])),
+          deadline: BigInt(String(approval['deadline'])), signature: approval['signature']
+        }
+      }
+      candidate = {
+        kind: 'settle',
+        homeApproval: reviveApproval(material['homeApproval']),
+        awayApproval: reviveApproval(material['awayApproval']),
+        expectedReportHash: material['expectedReportHash'],
+        ...common
+      } as VaultAction
+      break
+    }
+    default:
+      throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stored-wallet-action-invalid')
+  }
+  const parsed = snapshotVaultAction(candidate)
+  if (Buffer.from(canonicalBytes(walletActionMaterial(parsed))).toString('hex') !==
+    Buffer.from(canonicalBytes(material)).toString('hex')) {
+    throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stored-wallet-action-mismatch')
+  }
+  return parsed
+}
+
 function closeWithTimeout(close: () => void | Promise<void>, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     const timeout = setTimeout(resolve, timeoutMs)
@@ -181,6 +357,10 @@ function closeWithTimeout(close: () => void | Promise<void>, timeoutMs: number):
   })
 }
 
+function closeWithDeadline(close: () => void | Promise<void>, deadlineMs: number): Promise<void> {
+  return closeWithTimeout(close, Math.max(1, deadlineMs - Date.now()))
+}
+
 export class DesktopServiceManager {
   readonly #dependencies: ManagerDependencies
   readonly #subscribers = new Set<(event: RendererEvent) => void>()
@@ -188,6 +368,10 @@ export class DesktopServiceManager {
   #queue: Promise<unknown> = Promise.resolve()
   #closePromise: Promise<void> | null = null
   #terminalState: 'open' | 'closing' | 'closed' = 'open'
+  #generation = 0
+  readonly #abortController = new AbortController()
+  readonly #provisionalRooms = new Set<CloseableFacade>()
+  readonly #provisionalWallets = new Set<CloseableFacade>()
 
   constructor(dependencies: ManagerDependencies) {
     this.#dependencies = dependencies
@@ -215,8 +399,34 @@ export class DesktopServiceManager {
     return this.#session
   }
 
-  async createProfile(input: { readonly role: MatchRole; readonly walletAddress?: Address }) {
-    return this.#enqueue(async () => this.#dependencies.createProfile(input.role, input.walletAddress))
+  #isActiveGeneration(generation: number): boolean {
+    return this.#terminalState === 'open' && this.#generation === generation
+  }
+
+  #closeLateRoom(room: CloseableFacade): void {
+    void closeWithTimeout(() => room.close(), this.#dependencies.closeTimeoutMs ?? 5_000)
+  }
+
+  #registerProvisionalRoom(room: CloseableFacade): () => void {
+    if (this.#terminalState !== 'open') {
+      this.#closeLateRoom(room)
+      return () => undefined
+    }
+    this.#provisionalRooms.add(room)
+    return () => { this.#provisionalRooms.delete(room) }
+  }
+
+  #registerProvisionalWallet(wallet: CloseableFacade): () => void {
+    if (this.#terminalState !== 'open') {
+      void closeWithTimeout(() => wallet.close(), this.#dependencies.closeTimeoutMs ?? 5_000)
+      return () => undefined
+    }
+    this.#provisionalWallets.add(wallet)
+    return () => { this.#provisionalWallets.delete(wallet) }
+  }
+
+  async createProfile(input: { readonly role: MatchRole }) {
+    return this.#enqueue(async () => this.#dependencies.createProfile(input.role))
   }
 
   async getProfile(input: { readonly role: MatchRole }) {
@@ -234,7 +444,13 @@ export class DesktopServiceManager {
     readonly awayCaptainProfile: RoleProfile & { readonly role: 'awayCaptain' }
   }) {
     return this.#enqueue(async () => {
+      const generation = this.#generation
       const organizerIdentity = await this.#requireIdentity('organizer')
+      await this.#assertFixtureRoleWalletAddresses(input.fixtureId, {
+        referee: input.refereeProfile.walletAddress as Address,
+        homeCaptain: input.homeCaptainProfile.walletAddress as Address,
+        awayCaptain: input.awayCaptainProfile.walletAddress as Address
+      })
       const distinct = new Set([
         input.refereeProfile.signingPublicKey.toLowerCase(),
         input.homeCaptainProfile.signingPublicKey.toLowerCase(),
@@ -253,28 +469,44 @@ export class DesktopServiceManager {
         refereeFeeUnits: BigInt(input.refereeFeeUnits)
       })
 
+      const room = await this.#dependencies.createRoom({
+        mode: 'create',
+        storage: join(this.#dependencies.userData, 'fixtures', input.fixtureId, 'organizer'),
+        fixture,
+        role: 'organizer',
+        signingIdentity: organizerIdentity,
+        signal: this.#abortController.signal,
+        onCreated: (created) => this.#registerProvisionalRoom(created)
+      })
+      this.#registerProvisionalRoom(room)
+      if (!this.#isActiveGeneration(generation)) {
+        this.#closeLateRoom(room)
+        throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
+      }
       const next = await this.#buildSession({
         fixture,
-        room: await this.#dependencies.createRoom({
-          mode: 'create',
-          storage: join(this.#dependencies.userData, 'fixtures', input.fixtureId, 'organizer'),
-          fixture,
-          role: 'organizer',
-          signingIdentity: organizerIdentity
-        })
+        room
       })
 
       try {
-        await this.#appendDerivedEvent(next, 'fixtureCreated', {
-          configurationHash: computeFixtureConfigurationHash(fixture)
-        })
+        if (!this.#isActiveGeneration(generation)) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
+        const initial = await next.room.snapshot()
+        const expectedConfigurationHash = computeFixtureConfigurationHash(fixture)
+        const existingCreation = initial.events.find((event) => event.eventType === 'fixtureCreated')
+        if (existingCreation === undefined) {
+          await this.#appendDerivedEvent(next, 'fixtureCreated', { configurationHash: expectedConfigurationHash })
+        } else if (existingCreation.payload.configurationHash !== expectedConfigurationHash) {
+          throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'fixture-configuration-mismatch')
+        }
         await next.room.snapshot()
+        if (!this.#isActiveGeneration(generation)) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
       } catch (error) {
         await this.#closeSession(next)
         throw error
       }
 
       await this.#swapSession(next)
+      this.#provisionalRooms.delete(room)
       return {
         ...publicSnapshot(await next.room.snapshot()),
         readiness: await this.readiness()
@@ -296,28 +528,40 @@ export class DesktopServiceManager {
 
   async joinFixture(input: { readonly fixtureId: string; readonly invite: string; readonly role: PublicRole }) {
     return this.#enqueue(async () => {
+      const generation = this.#generation
       const fixture = FixtureSchema.parse(await this.#dependencies.fixtureFromInvite(input.invite))
       if (fixture.fixtureId !== input.fixtureId) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'fixture-mismatch')
       const signingIdentity = await this.#requireIdentity(input.role)
+      const room = await this.#dependencies.createRoom({
+        mode: 'join',
+        storage: join(this.#dependencies.userData, 'fixtures', input.fixtureId, input.role),
+        invite: input.invite,
+        role: input.role,
+        signingIdentity,
+        signal: this.#abortController.signal,
+        onCreated: (created) => this.#registerProvisionalRoom(created)
+      })
+      this.#registerProvisionalRoom(room)
+      if (!this.#isActiveGeneration(generation)) {
+        this.#closeLateRoom(room)
+        throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
+      }
       const next = await this.#buildSession({
         fixture,
-        room: await this.#dependencies.createRoom({
-          mode: 'join',
-          storage: join(this.#dependencies.userData, 'fixtures', input.fixtureId, input.role),
-          invite: input.invite,
-          role: input.role,
-          signingIdentity
-        })
+        room
       })
 
       try {
+        if (!this.#isActiveGeneration(generation)) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
         await next.room.snapshot()
+        if (!this.#isActiveGeneration(generation)) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'stale-room')
       } catch (error) {
         await this.#closeSession(next)
         throw error
       }
 
       await this.#swapSession(next)
+      this.#provisionalRooms.delete(room)
       return {
         readiness: await this.readiness(),
         ...publicSnapshot(await next.room.snapshot())
@@ -357,11 +601,29 @@ export class DesktopServiceManager {
       const session = this.#sessionFor(input.fixtureId)
       if (session.room.role !== 'organizer') throw new DesktopError('AUTHORIZATION_FAILED')
       const wallet = await this.#walletFor(session)
-      await wallet.sendVaultAction({ kind: 'approveFunding', amount: session.fee })
-      const funded = await wallet.sendVaultAction({ kind: 'fund' })
-      const confirmed = await this.#confirmWalletResult(session, wallet, funded, 'funding')
-      await this.#appendDerivedEvent(session, 'fixtureFunded', { transactionHash: confirmed.hash })
-      return publicAction(confirmed)
+      const readiness = await wallet.verifyReadiness()
+      const approvalAction = { kind: 'approveFunding', amount: session.fee } as const
+      if (!readiness.allowance.exact || !readiness.allowance.sufficient) {
+        const approval = await wallet.sendVaultAction(approvalAction)
+        const approvalResult = await this.#confirmWalletResult(session, wallet, approvalAction, approval, 'funding')
+        if (approvalResult.state !== 'confirmed') return publicAction(approvalResult)
+      }
+      const fundAction = { kind: 'fund' } as const
+      const operation = await this.#reserveDerivedEvents(session, fundAction, [
+        { eventType: 'fixtureFunded', dynamicTransactionHash: true }
+      ])
+      const fundedReservation = operation.reservations[0]
+      if (fundedReservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const funded = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, funded, 'funding')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        await this.#materializeReservedEvent(session, fundedReservation, { transactionHash: confirmed.hash })
+        return publicAction(confirmed)
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, fundAction, operation)
+        throw error
+      }
     })
   }
 
@@ -369,15 +631,47 @@ export class DesktopServiceManager {
     return this.#enqueue(async () => {
       const session = this.#sessionFor(input.fixtureId)
       if (session.room.role !== 'referee') throw new DesktopError('AUTHORIZATION_FAILED')
-      const submitted = await (await this.#walletFor(session)).sendVaultAction({
+      const before = await session.room.snapshot()
+      if (before.report === null || before.report === undefined || before.reportHash === null ||
+        before.reportHash.toLowerCase() !== input.reportHash.toLowerCase() ||
+        computeReportHash(before.report).toLowerCase() !== input.reportHash.toLowerCase()) {
+        throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'canonical-report-mismatch')
+      }
+      const action = {
         kind: 'proposeReport',
-        reportHash: input.reportHash
-      })
-      await this.#appendDerivedEvent(session, 'reportProposal', {
         reportHash: input.reportHash,
-        contentRevisionHash: input.contentRevisionHash
-      })
-      return publicAction(submitted)
+        expectedReportHash: input.reportHash
+      } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+        eventType: 'reportProposal',
+        staticPayload: {
+          action: 'proposeReport',
+          reportHash: input.reportHash,
+          contentRevisionHash: input.contentRevisionHash
+        },
+        dynamicTransactionHash: true
+      }])
+      const reservation = operation.reservations[0]
+      if (reservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      const wallet = await this.#walletFor(session)
+      let confirmed
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'dispute')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        this.#assertVerifiedEvidence(confirmed as { hash: Hex; evidence?: VerifiedActionEvidence }, {
+          kind: 'proposeReport', txHash: confirmed.hash, reportHash: input.reportHash
+        })
+        await this.#materializeReservedEvent(session, reservation, { transactionHash: confirmed.hash })
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
+      const after = await session.room.snapshot()
+      if (after.reportHash === null || after.reportHash.toLowerCase() !== input.reportHash.toLowerCase()) {
+        throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'canonical-report-changed')
+      }
+      return publicAction(confirmed)
     })
   }
 
@@ -406,6 +700,135 @@ export class DesktopServiceManager {
     })
   }
 
+  async openDispute(input: { readonly fixtureId: string; readonly captain: 'home' | 'away'; readonly reportHash: Hex; readonly reason: string }) {
+    return this.#enqueue(async () => {
+      const session = this.#sessionFor(input.fixtureId)
+      if (session.room.role !== roleForCaptain(input.captain)) throw new DesktopError('AUTHORIZATION_FAILED')
+      const hashedReason = reasonHash(input.reason)
+      const wallet = await this.#walletFor(session)
+      const action = { kind: 'openDispute', reasonHash: hashedReason, expectedReportHash: input.reportHash } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+        eventType: 'reportDispute',
+        staticPayload: { reportHash: input.reportHash, reasonHash: hashedReason },
+        dynamicTransactionHash: true
+      }])
+      const reservation = operation.reservations[0]
+      if (reservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'dispute')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) {
+          return { reportHash: input.reportHash, ...publicAction(confirmed) }
+        }
+        this.#assertVerifiedEvidence(confirmed as { hash: Hex; evidence?: VerifiedActionEvidence }, {
+          kind: 'openDispute',
+          reportHash: input.reportHash,
+          txHash: confirmed.hash
+        })
+        await this.#materializeReservedEvent(session, reservation, { transactionHash: confirmed.hash })
+        return { reportHash: input.reportHash, ...publicAction(confirmed) }
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
+    })
+  }
+
+  async resolveDispute(input: { readonly fixtureId: string; readonly outcome: 'PAY_REFEREE' | 'REFUND_ORGANIZER'; readonly reason: string }) {
+    return this.#enqueue(async () => {
+      const session = this.#sessionFor(input.fixtureId)
+      if (session.room.role !== 'organizer') throw new DesktopError('AUTHORIZATION_FAILED')
+      const hashedReason = reasonHash(input.reason)
+      const current = reduceFixture((await session.room.snapshot()).events, emptyFixtureState(session.fixture))
+      const reportHash = current.proposedReportHash as Hex | null
+      if (reportHash === null) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'report-missing')
+      const terminalEventType = input.outcome === 'PAY_REFEREE' ? 'settlementReceipt' : 'organizerRefundReceipt'
+      const wallet = await this.#walletFor(session)
+      const action = {
+        kind: 'resolveDispute', outcome: input.outcome, reasonHash: hashedReason, expectedReportHash: reportHash
+      } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+          eventType: terminalEventType,
+          staticPayload: { action: 'resolveDispute', outcome: input.outcome, reasonHash: hashedReason, reportHash },
+          dynamicTransactionHash: true
+      }])
+      const terminalReservation = operation.reservations[0]
+      if (terminalReservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'dispute')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        this.#assertVerifiedEvidence(confirmed as { hash: Hex; evidence?: VerifiedActionEvidence }, {
+          kind: 'resolveDispute', txHash: confirmed.hash, reportHash,
+          outcome: input.outcome, reasonHash: hashedReason
+        })
+        await this.#materializeReservedEvent(session, terminalReservation, { transactionHash: confirmed.hash })
+        return publicAction(confirmed)
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
+    })
+  }
+
+  async refundFixture(input: { readonly fixtureId: string }) {
+    return this.#enqueue(async () => {
+      const session = this.#sessionFor(input.fixtureId)
+      if (session.room.role !== 'organizer') throw new DesktopError('AUTHORIZATION_FAILED')
+      const wallet = await this.#walletFor(session)
+      const action = { kind: 'refund' } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+        eventType: 'organizerRefundReceipt',
+        staticPayload: { action: 'refund' },
+        dynamicTransactionHash: true
+      }])
+      const reservation = operation.reservations[0]
+      if (reservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'refund')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        await this.#materializeReservedEvent(session, reservation, { transactionHash: confirmed.hash })
+        return publicAction(confirmed)
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
+    })
+  }
+
+  async finalizeDisputeTimeout(input: { readonly fixtureId: string }) {
+    return this.#enqueue(async () => {
+      const session = this.#sessionFor(input.fixtureId)
+      if (!['organizer', 'referee', 'homeCaptain', 'awayCaptain'].includes(session.room.role)) throw new DesktopError('AUTHORIZATION_FAILED')
+      const wallet = await this.#walletFor(session)
+      const state = reduceFixture((await session.room.snapshot()).events, emptyFixtureState(session.fixture))
+      if (state.proposedReportHash === null) throw new DesktopError('ROOM_UNAVAILABLE', undefined, 'report-missing')
+      const action = { kind: 'finalizeDisputeTimeout', expectedReportHash: state.proposedReportHash as Hex } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+        eventType: 'disputeTimeoutReceipt',
+        staticPayload: { action: 'finalizeDisputeTimeout', reportHash: state.proposedReportHash },
+        dynamicTransactionHash: true
+      }])
+      const reservation = operation.reservations[0]
+      if (reservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'timeout')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        this.#assertVerifiedEvidence(confirmed as { hash: Hex; evidence?: VerifiedActionEvidence }, {
+          kind: 'finalizeDisputeTimeout', txHash: confirmed.hash,
+          reportHash: state.proposedReportHash as Hex
+        })
+        await this.#materializeReservedEvent(session, reservation, { transactionHash: confirmed.hash })
+        return publicAction(confirmed)
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
+    })
+  }
+
   async settleFixture(input: { readonly fixtureId: string }) {
     return this.#enqueue(async () => {
       const session = this.#sessionFor(input.fixtureId)
@@ -413,14 +836,32 @@ export class DesktopServiceManager {
       const context = this.#dependencies.approvalContext(input.fixtureId)
       const approvals = await this.#replicatedApprovals(session, context)
       const wallet = await this.#walletFor(session)
-      const submitted = await wallet.sendVaultAction({
+      const action = {
         kind: 'settle',
         homeApproval: approvals.home,
-        awayApproval: approvals.away
-      })
-      const confirmed = await this.#confirmWalletResult(session, wallet, submitted, 'settlement')
-      await this.#appendDerivedEvent(session, 'settlementReceipt', { transactionHash: confirmed.hash })
-      return publicAction(confirmed)
+        awayApproval: approvals.away,
+        expectedReportHash: approvals.home.reportHash
+      } as const
+      const operation = await this.#reserveDerivedEvents(session, action, [{
+        eventType: 'settlementReceipt',
+        staticPayload: { action: 'settle', reportHash: approvals.home.reportHash },
+        dynamicTransactionHash: true
+      }])
+      const reservation = operation.reservations[0]
+      if (reservation === undefined) throw new DesktopError('ROOM_UNAVAILABLE')
+      try {
+        const submitted = await this.#sendOrResumeWalletAction(wallet, operation.action)
+        const confirmed = await this.#confirmWalletResult(session, wallet, operation.action, submitted, 'settlement')
+        if (confirmed.state !== 'confirmed' || confirmed.hash === undefined) return publicAction(confirmed)
+        this.#assertVerifiedEvidence(confirmed as { hash: Hex; evidence?: VerifiedActionEvidence }, {
+          kind: 'settle', txHash: confirmed.hash, reportHash: approvals.home.reportHash
+        })
+        await this.#materializeReservedEvent(session, reservation, { transactionHash: confirmed.hash })
+        return publicAction(confirmed)
+      } catch (error) {
+        await this.#cancelFinancialOperationIfSafe(session, wallet, operation.action, operation)
+        throw error
+      }
     })
   }
 
@@ -470,13 +911,24 @@ export class DesktopServiceManager {
 
   close(): Promise<void> {
     if (this.#closePromise !== null) return this.#closePromise
+    this.#generation += 1
     this.#terminalState = 'closing'
+    this.#abortController.abort()
     this.#subscribers.clear()
     this.#closePromise = (async () => {
-      await this.#queue.catch(() => undefined)
+      const deadlineMs = Date.now() + (this.#dependencies.closeTimeoutMs ?? 5_000)
       const session = this.#session
       this.#session = null
-      if (session !== null) await this.#closeSession(session)
+      const provisional = [
+        ...this.#provisionalWallets,
+        ...this.#provisionalRooms
+      ]
+      this.#provisionalWallets.clear()
+      this.#provisionalRooms.clear()
+      await Promise.all([
+        session === null ? Promise.resolve() : this.#closeSession(session, deadlineMs),
+        ...provisional.map((service) => closeWithDeadline(() => service.close(), deadlineMs))
+      ])
       this.#terminalState = 'closed'
     })()
     return this.#closePromise
@@ -499,6 +951,7 @@ export class DesktopServiceManager {
   async #swapSession(next: FixtureSession): Promise<void> {
     const previous = this.#session
     this.#session = next
+    this.#provisionalRooms.delete(next.room)
     if (previous !== null) await this.#closeSession(previous)
   }
 
@@ -506,6 +959,36 @@ export class DesktopServiceManager {
     const identity = await this.#dependencies.loadSigningIdentity(role)
     if (identity === null) throw new DesktopError('PROFILE_UNAVAILABLE', undefined, role)
     return identity
+  }
+
+  async #assertFixtureRoleWalletAddresses(
+    fixtureId: string,
+    participants: {
+      readonly referee: Address
+      readonly homeCaptain: Address
+      readonly awayCaptain: Address
+    }
+  ): Promise<void> {
+    const [organizerProfile, context] = await Promise.all([
+      this.#dependencies.getProfile('organizer'),
+      Promise.resolve(this.#dependencies.approvalContext(fixtureId))
+    ])
+    if (organizerProfile === null) throw new DesktopError('PROFILE_UNAVAILABLE', undefined, 'organizer')
+    const expected = {
+      organizer: context.organizer,
+      referee: context.referee,
+      homeCaptain: context.homeCaptain,
+      awayCaptain: context.awayCaptain
+    } as const
+    const actual = {
+      organizer: organizerProfile.walletAddress,
+      ...participants
+    } as const
+    for (const role of ['organizer', 'referee', 'homeCaptain', 'awayCaptain'] as const) {
+      if (actual[role].toLowerCase() !== expected[role].toLowerCase()) {
+        throw new DesktopError('AUTHORIZATION_FAILED', undefined, `${role}-wallet-address-mismatch`)
+      }
+    }
   }
 
   async #assistantFor(session: FixtureSession): Promise<AssistantFacade> {
@@ -527,33 +1010,72 @@ export class DesktopServiceManager {
   async #walletFor(session: FixtureSession): Promise<WalletFacade> {
     if (session.wallet !== null) return session.wallet
     if (session.walletPromise !== null) return session.walletPromise
-    session.walletPromise = this.#dependencies.createWallet(session.fixture)
-      .then((wallet) => {
+    session.walletPromise = this.#dependencies.createWallet(session.fixture, session.room.role, {
+      signal: this.#abortController.signal,
+      onCreated: (wallet) => this.#registerProvisionalWallet(wallet)
+    })
+      .then(async (wallet) => {
+        this.#registerProvisionalWallet(wallet)
+        try {
+          await wallet.verifyReadiness()
+        } catch (error) {
+          void closeWithTimeout(() => wallet.close(), this.#dependencies.closeTimeoutMs ?? 5_000)
+          throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'readiness-verification-failed')
+        }
         if (session.closed || this.#terminalState !== 'open') {
           void closeWithTimeout(() => wallet.close(), this.#dependencies.closeTimeoutMs ?? 5_000)
           throw new DesktopError('SERVICE_INITIALIZATION_FAILED')
         }
         session.wallet = wallet
+        this.#provisionalWallets.delete(wallet)
         return wallet
       })
       .finally(() => { session.walletPromise = null })
     return session.walletPromise
   }
 
-  async #closeSession(session: FixtureSession): Promise<void> {
+  async #closeSession(
+    session: FixtureSession,
+    deadlineMs = Date.now() + (this.#dependencies.closeTimeoutMs ?? 5_000)
+  ): Promise<void> {
     if (session.closed) return
     session.closed = true
     const timeoutMs = this.#dependencies.closeTimeoutMs ?? 5_000
-    const [walletResult, assistantResult] = await Promise.allSettled([
-      session.walletPromise ?? Promise.resolve(session.wallet),
-      session.assistantPromise ?? Promise.resolve(session.assistant)
+    const resolvePending = async <Service extends WalletFacade | AssistantFacade>(
+      current: Service | null,
+      pending: Promise<Service> | null
+    ): Promise<Service | null> => {
+      if (current !== null) return current
+      if (pending === null) return null
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let timedOut = false
+      const resolved = await Promise.race([
+        pending.catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true
+            resolve(null)
+          }, Math.max(1, deadlineMs - Date.now()))
+        })
+      ])
+      if (timer !== undefined) clearTimeout(timer)
+      if (timedOut) {
+        void pending
+          .then((service) => closeWithTimeout(() => service.close(), timeoutMs))
+          .catch(() => undefined)
+      }
+      return resolved
+    }
+    const [wallet, assistant] = await Promise.all([
+      resolvePending(session.wallet, session.walletPromise),
+      resolvePending(session.assistant, session.assistantPromise)
     ])
-    const wallet = session.wallet ?? (walletResult.status === 'fulfilled' ? walletResult.value : null)
-    const assistant = session.assistant ?? (assistantResult.status === 'fulfilled' ? assistantResult.value : null)
     session.wallet = null
     session.assistant = null
+    if (wallet !== null) this.#provisionalWallets.delete(wallet)
+    this.#provisionalRooms.delete(session.room)
     for (const service of [wallet, assistant, session.room].filter((value): value is WalletFacade | AssistantFacade | RoomFacade => value !== null)) {
-      await closeWithTimeout(() => service.close(), timeoutMs)
+      await closeWithDeadline(() => service.close(), deadlineMs)
     }
   }
 
@@ -571,18 +1093,109 @@ export class DesktopServiceManager {
     eventType: MatchEvent['eventType'],
     payload: MatchEvent['payload']
   ): Promise<void> {
-    const snapshot = await session.room.snapshot()
-    const previous = snapshot.events.at(-1)
     const draft = {
       eventId: this.#dependencies.nextId(),
-      lamportTime: Math.max(0, ...snapshot.events.map((event) => event.lamportTime)) + 1,
       eventType,
       payload,
-      previousEventHash: previous === undefined ? null : session.room.eventHash(previous),
       createdAt: this.#dependencies.now().toISOString()
-    } as Omit<MatchEvent, 'fixtureId' | 'writerPublicKey' | 'writerRole' | 'signature'>
-    await session.room.append(session.room.sign(draft))
-    await this.#notifySnapshot(session)
+    } as Omit<MatchEvent, 'fixtureId' | 'writerPublicKey' | 'writerRole' | 'signature' | 'lamportTime' | 'previousEventHash'>
+    await session.room.appendLocalEvent(draft)
+    await this.#notifySnapshotBestEffort(session)
+  }
+
+  async #reserveDerivedEvents(
+    session: FixtureSession,
+    action: VaultAction,
+    events: ReadonlyArray<{
+      readonly eventType: MatchEvent['eventType']
+      readonly staticPayload?: Readonly<Record<string, unknown>>
+      readonly dynamicTransactionHash?: boolean
+    }>
+  ): Promise<ReservedFinancialOperation> {
+    const operationBaseKey = `${session.fixture.fixtureId}:${session.room.role}:${action.kind}`
+    const prior = await session.room.loadLocalEventOperation?.(operationBaseKey) ?? null
+    if (prior !== null && (prior.status === 'pending' || prior.status === 'completed')) {
+      return {
+        operationBaseKey,
+        operationKey: prior.operationKey,
+        actionFingerprint: prior.actionFingerprint as Hex,
+        attemptGeneration: prior.attemptGeneration,
+        action: walletActionFromMaterial(prior.walletAction),
+        reservations: prior.reservations
+      }
+    }
+    const attemptGeneration = prior === null ? 0 : prior.attemptGeneration + 1
+    const attemptAction = actionWithGeneration(action, attemptGeneration)
+    const operationKey = `${operationBaseKey}:attempt:${attemptGeneration}`
+    const actionFingerprint = `0x${createHash('sha256').update(canonicalBytes({
+      action: walletActionMaterial(attemptAction),
+      attemptGeneration,
+      events,
+      fixtureId: session.fixture.fixtureId,
+      role: session.room.role
+    })).digest('hex')}` as Hex
+    const reservations = await session.room.reserveLocalEvents({
+      operationKey,
+      operationBaseKey,
+      attemptGeneration,
+      walletAction: walletActionMaterial(attemptAction),
+      actionFingerprint,
+      events
+    })
+    return {
+      operationBaseKey,
+      operationKey,
+      actionFingerprint,
+      attemptGeneration,
+      action: attemptAction,
+      reservations
+    }
+  }
+
+  async #cancelFinancialOperationIfSafe(
+    session: FixtureSession,
+    wallet: WalletFacade,
+    _action: VaultAction,
+    operation: ReservedFinancialOperation
+  ): Promise<void> {
+    let reconciled: WalletActionState | null
+    try {
+      reconciled = await wallet.reconcileVaultAction(operation.action)
+    } catch {
+      reconciled = null
+    }
+    if (reconciled?.state === 'cancelled' && reconciled.actionId !== undefined) {
+      await session.room.cancelLocalEvents(operation.operationKey, operation.actionFingerprint, {
+        actionId: reconciled.actionId,
+        operationFingerprint: operation.actionFingerprint,
+        state: 'cancelled'
+      })
+    } else if (reconciled?.state === 'reverted' && reconciled.actionId !== undefined && reconciled.hash !== undefined) {
+      await session.room.failLocalEvents?.(operation.operationKey, operation.actionFingerprint, {
+        actionId: reconciled.actionId,
+        operationFingerprint: operation.actionFingerprint,
+        state: 'reverted',
+        transactionHash: reconciled.hash
+      })
+    }
+  }
+
+  async #materializeReservedEvent(
+    session: FixtureSession,
+    reservation: ReservedLocalEventLike,
+    payload?: { readonly transactionHash: string }
+  ): Promise<MatchEvent> {
+    const event = await reservation.materialize(payload)
+    await this.#notifySnapshotBestEffort(session)
+    return event
+  }
+
+  async #notifySnapshotBestEffort(session: FixtureSession): Promise<void> {
+    try {
+      await this.#notifySnapshot(session)
+    } catch {
+      // Durable room and wallet state is authoritative; renderer delivery is best effort.
+    }
   }
 
   async #notifySnapshot(session: FixtureSession): Promise<void> {
@@ -592,7 +1205,13 @@ export class DesktopServiceManager {
       fixtureId: snapshot.fixtureId,
       eventCount: snapshot.eventCount
     }
-    for (const subscriber of this.#subscribers) subscriber(message)
+    for (const subscriber of [...this.#subscribers]) {
+      try {
+        subscriber(message)
+      } catch {
+        this.#subscribers.delete(subscriber)
+      }
+    }
   }
 
   #publicApprovalEvidence(evidence: ApprovalEvidence) {
@@ -647,11 +1266,12 @@ export class DesktopServiceManager {
     }
   }
 
-  async #replicatedApprovals(session: FixtureSession, context: ApprovalContextDetails) {
+  async #replicatedApprovals(session: FixtureSession, context: ApprovalContextDetails, reportHashOverride?: Hex) {
     const snapshot = await session.room.snapshot()
     const state = reduceFixture(snapshot.events, emptyFixtureState(session.fixture))
     const readiness = deriveSettlementReadiness(state)
-    if (!readiness.ready) throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'approvals-missing')
+    const reportHash = reportHashOverride ?? (readiness.ready ? readiness.reportHash as Hex : undefined)
+    if (reportHash === undefined) throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'approvals-missing')
 
     const collect = async (
       captain: 'home' | 'away',
@@ -661,7 +1281,7 @@ export class DesktopServiceManager {
       const event = [...snapshot.events].reverse().find((candidate) =>
         candidate.eventType === 'reportAcceptance' &&
         candidate.writerRole === writerRole &&
-        candidate.payload.reportHash === readiness.reportHash &&
+        candidate.payload.reportHash === reportHash &&
         'approval' in candidate.payload
       )
       if (event === undefined || !('approval' in event.payload)) {
@@ -682,7 +1302,7 @@ export class DesktopServiceManager {
       if (typedData.domain.chainId !== context.chainId ||
         typedData.domain.verifyingContract.toLowerCase() !== context.verifyingContract.toLowerCase() ||
         typedData.message.fixtureId.toLowerCase() !== context.fixtureId.toLowerCase() ||
-        typedData.message.reportHash.toLowerCase() !== readiness.reportHash.toLowerCase() ||
+        typedData.message.reportHash.toLowerCase() !== reportHash.toLowerCase() ||
         typedData.message.action.toLowerCase() !== ACCEPT_REPORT_ACTION.toLowerCase()) {
         throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${captain}-approval-stale`)
       }
@@ -695,7 +1315,7 @@ export class DesktopServiceManager {
         throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${captain}-approval-signer-mismatch`)
       }
       return {
-        reportHash: readiness.reportHash as Hex,
+        reportHash,
         nonce: BigInt(approval.typedData.message.nonce),
         deadline: BigInt(approval.typedData.message.deadline),
         signature: approval.signature as Hex
@@ -710,37 +1330,175 @@ export class DesktopServiceManager {
     return { home, away }
   }
 
+  async #sendOrResumeWalletAction(wallet: WalletFacade, action: VaultAction): Promise<WalletActionState> {
+    const reconciled = await wallet.reconcileVaultAction(action)
+    if (reconciled !== undefined && reconciled.state !== 'unknown') return reconciled
+    return wallet.sendVaultAction(action)
+  }
+
   async #confirmWalletResult(
     session: FixtureSession,
     wallet: WalletFacade,
+    action: VaultAction,
     submitted: WalletActionState,
     purpose: VerifiedReceiptRecord['purpose']
-  ): Promise<{ readonly state: string; readonly hash: Hex }> {
+  ): Promise<{ readonly state: string; readonly hash?: Hex; readonly evidence?: VerifiedActionEvidence }> {
+    if (submitted.state === 'cancelled' || submitted.state === 'unknown') {
+      return { state: submitted.state }
+    }
+    if (submitted.state === 'reverted') {
+      return { state: 'reverted', ...(submitted.hash === undefined ? {} : { hash: submitted.hash }) }
+    }
     if (submitted.hash === undefined) throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${purpose}-hash-missing`)
     let confirmed: WalletActionState
     try {
-      confirmed = await wallet.waitForReceipt(submitted.hash)
+      confirmed = await wallet.waitForReceipt(action, submitted.hash)
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? (error as { readonly code?: string }).code : ''
-      if (code === 'TRANSACTION_PENDING') throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${purpose}-pending`)
+      if (code === 'TRANSACTION_PENDING') return { state: 'pending', hash: submitted.hash }
       throw error
     }
-    if (confirmed.hash === undefined || confirmed.hash.toLowerCase() !== submitted.hash.toLowerCase() || confirmed.state !== 'confirmed') {
+    if (confirmed.hash === undefined || confirmed.hash.toLowerCase() !== submitted.hash.toLowerCase()) {
       throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${purpose}-receipt-mismatch`)
     }
-    session.verifiedReceipts.push({
-      purpose,
-      txHash: confirmed.hash,
-      verifiedAt: this.#dependencies.now().toISOString()
-    })
-    return { state: confirmed.state, hash: confirmed.hash }
+    if (confirmed.state === 'pending' || confirmed.state === 'submitted') {
+      return { state: 'pending', hash: confirmed.hash }
+    }
+    if (confirmed.state === 'reverted') return { state: 'reverted', hash: confirmed.hash }
+    if (confirmed.state !== 'confirmed') throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${purpose}-receipt-mismatch`)
+    const evidenceKey = confirmed.evidence?.actionId.toLowerCase() ?? ''
+    const exists = session.verifiedReceipts.some((receipt) =>
+      receipt.txHash.toLowerCase() === confirmed.hash!.toLowerCase() &&
+      (evidenceKey === '' || receipt.evidence?.actionId.toLowerCase() === evidenceKey)
+    )
+    if (!exists) {
+      session.verifiedReceipts.push({
+        purpose,
+        txHash: confirmed.hash,
+        verifiedAt: this.#dependencies.now().toISOString(),
+        ...(confirmed.evidence === undefined ? {} : { evidence: confirmed.evidence })
+      })
+    }
+    return { state: confirmed.state, hash: confirmed.hash, ...(confirmed.evidence === undefined ? {} : { evidence: confirmed.evidence }) }
+  }
+
+  #assertVerifiedEvidence(
+    confirmed: { readonly hash: Hex; readonly evidence?: VerifiedActionEvidence },
+    expected: {
+      readonly kind: VaultAction['kind']
+      readonly txHash: Hex
+      readonly reportHash?: Hex
+      readonly outcome?: 'PAY_REFEREE' | 'REFUND_ORGANIZER'
+      readonly reasonHash?: Hex
+    }
+  ): VerifiedActionEvidence {
+    const evidence = confirmed.evidence
+    if (evidence === undefined ||
+      evidence.kind !== expected.kind ||
+      evidence.txHash.toLowerCase() !== expected.txHash.toLowerCase() ||
+      confirmed.hash.toLowerCase() !== expected.txHash.toLowerCase()) {
+      throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${expected.kind}-evidence-mismatch`)
+    }
+    if (expected.reportHash !== undefined) {
+      if (!('reportHash' in evidence) || evidence.reportHash.toLowerCase() !== expected.reportHash.toLowerCase()) {
+        throw new DesktopError('WALLET_UNAVAILABLE', undefined, `${expected.kind}-report-mismatch`)
+      }
+    }
+    if (expected.kind === 'resolveDispute' &&
+      (evidence.kind !== 'resolveDispute' || evidence.outcome !== expected.outcome ||
+        evidence.reasonHash.toLowerCase() !== expected.reasonHash?.toLowerCase())) {
+      throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'resolveDispute-action-mismatch')
+    }
+    return evidence
+  }
+
+  async #settlementActionsForProof(
+    session: FixtureSession,
+    snapshot: RoomSnapshotLike,
+    context: ApprovalContextDetails,
+    reportHash: Hex
+  ) {
+    const terminalReceipts = snapshot.events.filter((event) =>
+      event.eventType === 'settlementReceipt' ||
+      (event.eventType === 'organizerRefundReceipt' && event.payload.action === 'resolveDispute'))
+    if (terminalReceipts.length === 0) return []
+    if (terminalReceipts.length > 1) throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'duplicate-terminal-receipt')
+    const terminalReceipt = terminalReceipts[0]!
+    const terminalPayload = terminalReceipt.payload as
+      | { readonly action: 'settle'; readonly reportHash: Hex; readonly transactionHash: Hex }
+      | {
+          readonly action: 'resolveDispute'
+          readonly outcome: 'PAY_REFEREE' | 'REFUND_ORGANIZER'
+          readonly reasonHash: Hex
+          readonly reportHash: Hex
+          readonly transactionHash: Hex
+        }
+    const txHash = terminalPayload.transactionHash
+    const terminalReportHash = terminalPayload.reportHash
+    if (terminalReportHash.toLowerCase() !== reportHash.toLowerCase()) {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'settlement-terminal-report-mismatch')
+    }
+    const actionKind = terminalPayload.action === 'resolveDispute' ? 'resolveDispute' : 'settle'
+    const operationBaseKey = `${session.fixture.fixtureId}:${session.room.role}:${actionKind}`
+    const stored = await session.room.loadLocalEventOperation?.(operationBaseKey) ?? null
+    if (stored === null || stored.status !== 'completed') {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'terminal-outbox-missing')
+    }
+    const action = walletActionFromMaterial(stored.walletAction)
+    if (action.kind !== actionKind || reportHashForStoredAction(action)?.toLowerCase() !== reportHash.toLowerCase()) {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'terminal-action-mismatch')
+    }
+    const expected = action.kind === 'resolveDispute' && terminalPayload.action === 'resolveDispute'
+      ? {
+          kind: 'resolveDispute' as const,
+          txHash,
+          reportHash,
+          outcome: terminalPayload.outcome,
+          reasonHash: terminalPayload.reasonHash
+        }
+      : { kind: 'settle' as const, txHash, reportHash }
+    if (action.kind === 'resolveDispute' && terminalPayload.action === 'resolveDispute' &&
+      (action.outcome !== terminalPayload.outcome ||
+        action.reasonHash.toLowerCase() !== terminalPayload.reasonHash.toLowerCase())) {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'terminal-action-mismatch')
+    }
+    const inMemory = session.verifiedReceipts.find((receipt) =>
+      receipt.txHash.toLowerCase() === txHash.toLowerCase() && receipt.evidence?.kind === actionKind)
+    let evidence = inMemory?.evidence
+    if (evidence === undefined) {
+      const reconciled = await (await this.#walletFor(session)).reconcileVaultAction(action)
+      if (reconciled.hash === undefined || reconciled.state !== 'confirmed') {
+        throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'terminal-reconciliation-incomplete')
+      }
+      evidence = this.#assertVerifiedEvidence({
+        hash: reconciled.hash,
+        ...(reconciled.evidence === undefined ? {} : { evidence: reconciled.evidence })
+      }, expected)
+    }
+    const finalEvidence = this.#assertVerifiedEvidence({ hash: txHash, evidence }, expected) as Extract<
+      VerifiedActionEvidence,
+      { readonly kind: 'settle' | 'resolveDispute' }
+    >
+    if (finalEvidence.fixtureConfigHash.toLowerCase() !== computeFixtureConfigurationHash(session.fixture).toLowerCase() ||
+      finalEvidence.contractFixtureId.toLowerCase() !== context.fixtureId.toLowerCase()) {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'terminal-config-mismatch')
+    }
+    return [{
+      chainId: 11_155_111 as const,
+      runtimeCodeHash: context.runtimeCodeHash,
+      expectedTokenAddress: context.assetAddress,
+      evidence: finalEvidence
+    }]
   }
 
   async #buildProofSource(session: FixtureSession, snapshot: RoomSnapshotLike): Promise<Record<string, unknown>> {
     const template = await this.#dependencies.readProofTemplate()
-    const report = buildMatchReport(session.fixture, snapshot.events)
+    if (snapshot.report === null || snapshot.report === undefined || snapshot.reportHash === null) {
+      throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'canonical-report-missing')
+    }
+    const report = snapshot.report
     const computedReportHash = computeReportHash(report)
-    if (snapshot.reportHash !== null && snapshot.reportHash.toLowerCase() !== computedReportHash.toLowerCase()) {
+    if (snapshot.reportHash.toLowerCase() !== computedReportHash.toLowerCase()) {
       throw new DesktopError('PROOF_EXPORT_FAILED', undefined, 'stale-report')
     }
 
@@ -770,19 +1528,19 @@ export class DesktopServiceManager {
       : { status: 'pending' }
 
     const context = this.#dependencies.approvalContext(session.fixture.fixtureId)
-    const receipts: ReceiptEvidence[] = session.verifiedReceipts
-      .filter((receipt) => receipt.purpose === 'settlement')
-      .map((receipt) => ({
-        kind: 'transaction',
-        purpose: 'settlement',
-        verificationStatus: 'verified',
-        transactionStatus: 'success',
-        chainId: context.chainIdNumber,
-        txHash: receipt.txHash,
-        expectedContractAddress: context.verifyingContract,
-        expectedTokenAddress: context.assetAddress,
-        runtimeCodeHash: context.runtimeCodeHash
-      }))
+    const settlementActions = await this.#settlementActionsForProof(session, snapshot, context, computedReportHash as Hex)
+    const bindings = adaptProofBindings({
+      liveFixture: {
+        fixtureId: session.fixture.fixtureId,
+        report,
+        reportHash: computedReportHash,
+        convergenceHash: snapshot.convergenceHash,
+        acceptedEventEvidence: [...snapshot.events],
+        peerAcknowledgments: [...(snapshot.peerAcknowledgments ?? [])]
+      },
+      settlementActions
+    })
+    const receipts: ReceiptEvidence[] = bindings.receipts
 
     const claims = {
       qvac,
@@ -800,13 +1558,7 @@ export class DesktopServiceManager {
       matchVault: claims.matchVault,
       receipts,
       summary: this.#dependencies.summarizeProof(claims),
-      liveFixture: {
-        fixtureId: session.fixture.fixtureId,
-        convergenceHash: snapshot.convergenceHash,
-        peerAckCount: snapshot.peerAckCount,
-        converged: snapshot.converged,
-        reportHash: computedReportHash
-      }
+      liveFixture: bindings.liveFixture
     }
   }
 }

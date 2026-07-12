@@ -26,6 +26,7 @@ export type WalletErrorCode =
   | 'RECONCILIATION_REQUIRED'
   | 'DURABLE_JOURNAL_REQUIRED'
   | 'JOURNAL_FAILED'
+  | 'CONFLICTING_ACTION'
   | 'ACTION_NOT_ALLOWED'
 
 export class WalletError extends Error {

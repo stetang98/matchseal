@@ -4,10 +4,20 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "engines": { "node": ">=22.17.0" },
-  "workspaces": ["apps/*", "packages/*", "site"],
+  "engines": {
+    "node": ">=22.17.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "site"
+  ],
   "scripts": {
     "test": "vitest run && npm test --workspace @matchseal/desktop",
+    "proof:build": "node scripts/build-proof.mjs",
+    "site:test": "npm test --workspace @matchseal/evidence-site",
+    "site:typecheck": "npm run typecheck --workspace @matchseal/evidence-site",
+    "site:build": "npm run build --workspace @matchseal/evidence-site",
     "typecheck": "tsc -b --pretty false",
     "build": "npm run typecheck && npm run build --workspace @matchseal/desktop",
     "check:runtime": "node scripts/check-runtime.mjs",
@@ -15,7 +25,7 @@
     "verify:p2p": "tsx scripts/p2p-verify.mjs",
     "verify:qvac": "vitest run packages/qvac && tsc -p packages/qvac/tsconfig.json --pretty false",
     "verify:wdk": "vitest run packages/wallet && tsc -p packages/wallet/tsconfig.json --pretty false && node scripts/wdk-smoke.mjs",
-    "check": "npm run check:runtime && npm run test && npm run typecheck && npm run review:secrets"
+    "check": "npm run check:runtime && npm run proof:build && npm run site:test && npm run site:typecheck && npm run test && npm run typecheck && npm run site:build && npm run review:secrets"
   },
   "devDependencies": {
     "@types/node": "24.10.4",
@@ -23,5 +33,8 @@
     "typescript": "5.9.3",
     "vitest": "4.1.10"
   },
-  "dependencies": { "zod": "4.4.3" }
+  "dependencies": {
+    "proper-lockfile": "4.1.2",
+    "zod": "4.4.3"
+  }
 }

@@ -1,14 +1,21 @@
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import Autobase from 'autobase'
 import c from 'compact-encoding'
 import Corestore from 'corestore'
 import Hyperbee from 'hyperbee'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import Hyperswarm from 'hyperswarm'
-import { MatchEventSchema, computeFixtureConfigurationHash, type Fixture, type MatchEvent } from '@matchseal/domain'
+import {
+  MatchEventSchema,
+  computeContentRevisionHash,
+  computeFixtureConfigurationHash,
+  type Fixture,
+  type MatchEvent
+} from '@matchseal/domain'
 import {
   MatchRoom,
   createLocalP2PTestnet,
@@ -35,6 +42,10 @@ const rooms: MatchRoom[] = []
 const roots: string[] = []
 const testnets: LocalP2PTestnet[] = []
 const extraSwarms: Hyperswarm[] = []
+
+function txHash(label: string): `0x${string}` {
+  return `0x${createHash('sha256').update(label).digest('hex')}`
+}
 
 async function harness(): Promise<Harness> {
   const organizer = createSigningIdentity()
@@ -120,6 +131,38 @@ async function rewritePersistedMaterializedState(
 }
 
 describe('MatchRoom admission over real Hyperswarm replication', () => {
+  it('publishes provisional Corestore/Autobase cleanup and aborts before readiness installation', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const controller = new AbortController()
+    let allocated!: () => void
+    const allocation = new Promise<void>((resolve) => { allocated = resolve })
+    const onAllocated = vi.fn((resource: { close(): Promise<void> }) => {
+      vi.spyOn(resource, 'close')
+      allocated()
+    })
+    const pending = MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage: join(setup.root, 'abort-after-allocation'),
+      lifecycle: { signal: controller.signal, onAllocated },
+      testHooks: { afterAllocation: () => new Promise(() => {}) }
+    } as never)
+    void pending.then((room) => room.close()).catch(() => undefined)
+
+    await expect(Promise.race([
+      allocation,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('room allocation timeout')), 100))
+    ])).resolves.toBeUndefined()
+    controller.abort()
+    await expect(pending).rejects.toThrow('ROOM_INITIALIZATION_ABORTED')
+    const allocatedResource = onAllocated.mock.calls[0]?.[0]
+    expect(allocatedResource?.close).toHaveBeenCalledOnce()
+  }, 20_000)
+
   it('creates a host room and admits a distinct guest Autobase writer from a scoped invite', async () => {
     const setup = await harness()
     const testnet = await createLocalP2PTestnet()
@@ -176,7 +219,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await host.append({ ...valid, eventId: 'wrong-role', writerRole: 'referee' })
     const { signature: _signature, ...unsignedValid } = valid
     await host.append(signEvent({ ...unsignedValid, eventId: 'wrong-fixture', fixtureId: 'other-fixture' }, setup.organizer))
-    await host.append(host.sign({ eventId: 'broken-chain', eventType: 'fixtureFunded', payload: { transactionHash: '0xbroken' }, createdAt: '2026-07-12T00:01:00.000Z', lamportTime: 1, previousEventHash: '0xwrong' }))
+    await host.append(host.sign({ eventId: 'broken-chain', eventType: 'fixtureFunded', payload: { transactionHash: txHash('broken') }, createdAt: '2026-07-12T00:01:00.000Z', lamportTime: 1, previousEventHash: '0xwrong' }))
 
     const snapshot = await host.waitForLocalStability({ eventCount: 1, quarantineCount: 5, timeoutMs: 5_000 })
     expect(snapshot.eventCount).toBe(1)
@@ -294,7 +337,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await host.append(host.sign({
       eventId: 'funded',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xfunded' },
+      payload: { transactionHash: txHash('funded') },
       createdAt: '2026-07-12T00:01:00.000Z',
       lamportTime: 1,
       previousEventHash: host.eventHash(created)
@@ -320,6 +363,125 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     expect(first.peerAckCount).toBeGreaterThanOrEqual(2)
     expect(new Set(first.peerAcknowledgments.map(({ writerKey }) => writerKey)).size).toBeGreaterThanOrEqual(2)
   }, 45_000)
+
+  it('keeps the canonical report stable after proposal, dispute, and PAY_REFEREE settlement evidence', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap, fixture: setup.fixture, role: 'organizer',
+      signingIdentity: setup.organizer, storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+    const referee = await MatchRoom.join({
+      invite: await host.invite({ role: 'referee', expiresAt: Date.now() + 60_000 }),
+      signingIdentity: setup.referee, storage: join(setup.root, 'referee'), timeoutMs: 10_000
+    })
+    rooms.push(referee)
+    const captain = await MatchRoom.join({
+      invite: await host.invite({ role: 'homeCaptain', expiresAt: Date.now() + 60_000 }),
+      signingIdentity: setup.home, storage: join(setup.root, 'captain'), timeoutMs: 10_000
+    })
+    rooms.push(captain)
+    const append = async (room: MatchRoom, draft: Parameters<MatchRoom['appendLocalEvent']>[0]) => {
+      try {
+        return await room.appendLocalEvent(draft)
+      } catch (error) {
+        const reason = typeof error === 'object' && error !== null && 'reason' in error
+          ? String((error as { readonly reason?: unknown }).reason)
+          : 'unknown'
+        throw new Error(`${draft.eventId}:${reason}`, { cause: error })
+      }
+    }
+
+    await append(host, {
+      eventId: 'stable-created', eventType: 'fixtureCreated',
+      payload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) },
+      createdAt: '2026-07-12T00:00:00.000Z'
+    })
+    await append(host, {
+      eventId: 'stable-funded', eventType: 'fixtureFunded', payload: { transactionHash: txHash('stable-funded') },
+      createdAt: '2026-07-12T00:01:00.000Z'
+    })
+    await append(referee, {
+      eventId: 'stable-full-time', eventType: 'fullTime', payload: { minute: 90 },
+      createdAt: '2026-07-12T00:02:00.000Z'
+    })
+    const before = await host.waitForLocalStability({ eventCount: 3, timeoutMs: 15_000 })
+    if (before.reportHash === null) throw new Error('expected canonical report')
+    const stableReportHash = before.reportHash
+
+    await append(referee, {
+      eventId: 'stable-proposal', eventType: 'reportProposal',
+      payload: {
+        action: 'proposeReport',
+        reportHash: stableReportHash,
+        contentRevisionHash: computeContentRevisionHash(setup.fixture, before.events),
+        transactionHash: txHash('stable-proposal')
+      },
+      createdAt: '2026-07-12T00:03:00.000Z'
+    })
+    const proposed = await host.waitForLocalStability({ eventCount: 4, reportHash: stableReportHash, timeoutMs: 15_000 })
+    expect(proposed.reportHash).toBe(stableReportHash)
+
+    await append(captain, {
+      eventId: 'stable-dispute', eventType: 'reportDispute',
+      payload: {
+        reportHash: stableReportHash,
+        reasonHash: txHash('stable-reason'),
+        transactionHash: txHash('stable-dispute')
+      },
+      createdAt: '2026-07-12T00:04:00.000Z'
+    })
+    await host.waitForLocalStability({ eventCount: 5, reportHash: stableReportHash, timeoutMs: 15_000 })
+    await append(host, {
+      eventId: 'stable-settlement', eventType: 'settlementReceipt',
+      payload: {
+        action: 'resolveDispute', outcome: 'PAY_REFEREE',
+        reasonHash: txHash('stable-resolution-reason'), reportHash: stableReportHash,
+        transactionHash: txHash('stable-resolution')
+      },
+      createdAt: '2026-07-12T00:06:00.000Z'
+    })
+    const settled = await host.waitForLocalStability({ eventCount: 6, reportHash: stableReportHash, timeoutMs: 15_000 })
+    expect(settled.reportHash).toBe(stableReportHash)
+    expect(settled.report?.events.map((event) => event.eventType)).toEqual(['fullTime'])
+  }, 60_000)
+
+  it('quarantines malformed financial evidence from an admitted custom writer', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap, fixture: setup.fixture, role: 'organizer',
+      signingIdentity: setup.organizer, storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+    const captain = await MatchRoom.join({
+      invite: await host.invite({ role: 'homeCaptain', expiresAt: Date.now() + 60_000 }),
+      signingIdentity: setup.home, storage: join(setup.root, 'captain'), timeoutMs: 10_000
+    })
+    rooms.push(captain)
+    const signed = captain.sign({
+      eventId: 'malformed-authorized-dispute', eventType: 'reportDispute',
+      payload: {
+        reportHash: txHash('report'), reasonHash: txHash('reason'), transactionHash: txHash('dispute')
+      },
+      createdAt: '2026-07-12T00:00:00.000Z', lamportTime: 0, previousEventHash: null
+    })
+    const malformed = {
+      ...signed,
+      payload: {
+        reportHash: (signed.payload as { readonly reportHash: string }).reportHash,
+        reasonHash: (signed.payload as { readonly reasonHash: string }).reasonHash
+      }
+    }
+
+    await captain.append(malformed)
+    const snapshot = await captain.waitForLocalStability({ quarantineCount: 1, timeoutMs: 5_000 })
+    expect(snapshot.quarantineReasons).toEqual({ SCHEMA_INVALID: 1 })
+    expect(snapshot.events).toEqual([])
+  }, 20_000)
 
   it('deduplicates identical delivery and deterministically quarantines conflicting event IDs', async () => {
     const setup = await harness()
@@ -390,7 +552,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
       guest.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 })
     ])
     await guest.disconnect()
-    await host.append(host.sign({ eventId: 'funded-with-unrelated', eventType: 'fixtureFunded', payload: { transactionHash: '0xunrelated' }, createdAt: '2026-07-12T00:00:01.000Z', lamportTime: 1, previousEventHash: host.eventHash(created) }))
+    await host.append(host.sign({ eventId: 'funded-with-unrelated', eventType: 'fixtureFunded', payload: { transactionHash: txHash('unrelated') }, createdAt: '2026-07-12T00:00:01.000Z', lamportTime: 1, previousEventHash: host.eventHash(created) }))
     const unrelated = new Hyperswarm({ bootstrap: testnet.bootstrap })
     extraSwarms.push(unrelated)
     unrelated.on('error', () => {})
@@ -422,7 +584,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
       guest.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 })
     ])
     await Promise.all([host.disconnect(), guest.disconnect()])
-    await host.append(host.sign({ eventId: 'host-only', eventType: 'fixtureFunded', payload: { transactionHash: '0xhost' }, createdAt: '2026-07-12T00:00:01.000Z', lamportTime: 1, previousEventHash: host.eventHash(created) }))
+    await host.append(host.sign({ eventId: 'host-only', eventType: 'fixtureFunded', payload: { transactionHash: txHash('host') }, createdAt: '2026-07-12T00:00:01.000Z', lamportTime: 1, previousEventHash: host.eventHash(created) }))
     await guest.append(guest.sign({ eventId: 'guest-only', eventType: 'kickoff', payload: { minute: 0 }, createdAt: '2026-07-12T00:00:02.000Z', lamportTime: 1, previousEventHash: null }))
     const [hostBranch, guestBranch] = await Promise.all([host.snapshot(), guest.snapshot()])
     expect(hostBranch.eventCount).toBe(guestBranch.eventCount)
@@ -537,7 +699,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const funded = await host.appendLocalEvent({
       eventId: 'funded-safe',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xfunded-safe' },
+      payload: { transactionHash: txHash('funded-safe') },
       createdAt: '2026-07-12T00:04:00.000Z'
     })
     const goal = await referee.appendLocalEvent({
@@ -608,7 +770,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId: 'funded-overflow',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xoverflow' },
+      payload: { transactionHash: txHash('overflow') },
       createdAt: '2026-07-12T00:01:00.000Z'
     })).rejects.toMatchObject({ code: 'LOCAL_APPEND_LAMPORT_EXHAUSTED' })
 
@@ -634,7 +796,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId: 'funded-before-create',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xtoo-early' },
+      payload: { transactionHash: txHash('too-early') },
       createdAt: '2026-07-12T00:00:00.000Z'
     })).rejects.toMatchObject({ code: 'LOCAL_APPEND_QUARANTINED', reason: 'FIXTURE_NOT_CREATED' })
 
@@ -661,7 +823,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const rejected = host.sign({
       eventId,
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xmax-event-id' },
+      payload: { transactionHash: txHash('max-event-id') },
       createdAt: '2026-07-12T00:00:00.000Z',
       lamportTime: 0,
       previousEventHash: null
@@ -673,7 +835,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId,
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xmax-event-id' },
+      payload: { transactionHash: txHash('max-event-id') },
       createdAt: '2026-07-12T00:00:00.000Z'
     })).rejects.toMatchObject({ code: 'LOCAL_APPEND_QUARANTINED', reason: 'FIXTURE_NOT_CREATED' })
 
@@ -714,7 +876,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
       host.appendLocalEvent({
         eventId: 'funded-concurrent',
         eventType: 'fixtureFunded',
-        payload: { transactionHash: '0xconcurrent' },
+        payload: { transactionHash: txHash('concurrent') },
         createdAt: '2026-07-12T00:01:00.000Z'
       })
     ])
@@ -725,6 +887,239 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     expect(created.previousEventHash).toBeNull()
     expect(funded.lamportTime).toBe(1)
     expect(funded.previousEventHash).toBe(host.eventHash(created))
+  }, 20_000)
+
+  it('persists a local append reservation across restart and materializes the fixed slot', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const storage = join(setup.root, 'host')
+    const createOptions = {
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer' as const,
+      signingIdentity: setup.organizer,
+      storage
+    }
+    const host = await MatchRoom.create(createOptions)
+    rooms.push(host)
+    const operation = () => ({
+      operationKey: 'fixture-p2p:organizer:create',
+      actionFingerprint: txHash('create-action'),
+      events: [{
+        eventType: 'fixtureCreated' as const,
+        staticPayload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) }
+      }]
+    })
+
+    const [reserved] = await host.reserveLocalEvents(operation())
+    if (reserved === undefined) throw new Error('expected local append reservation')
+    expect(reserved).toMatchObject({
+      eventType: 'fixtureCreated',
+      lamportTime: 0,
+      previousEventHash: null
+    })
+    await expect(host.appendLocalEvent({
+      eventId: 'unrelated-while-reserved',
+      eventType: 'fixtureCreated',
+      payload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) },
+      createdAt: '2026-07-12T00:00:01.000Z'
+    })).rejects.toMatchObject({ code: 'LOCAL_APPEND_RESERVATION_PENDING' })
+
+    await host.close()
+    const restarted = await MatchRoom.create(createOptions)
+    rooms.push(restarted)
+    const [retried] = await restarted.reserveLocalEvents(operation())
+    if (retried === undefined) throw new Error('expected retried local append reservation')
+    const created = await retried.materialize()
+
+    expect(created.lamportTime).toBe(0)
+    expect(created.previousEventHash).toBeNull()
+    const snapshot = await restarted.waitForLocalStability({ eventCount: 1, quarantineCount: 0, timeoutMs: 5_000 })
+    expect(snapshot.events).toEqual([created])
+  }, 20_000)
+
+  it('reserves a receipt slot before payload materialization and reuses the fixed predecessor', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+    const created = await host.appendLocalEvent({
+      eventId: 'created-before-receipt-reservation',
+      eventType: 'fixtureCreated',
+      payload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) },
+      createdAt: '2026-07-12T00:00:00.000Z'
+    })
+
+    const [reserved] = await host.reserveLocalEvents({
+      operationKey: 'fixture-p2p:organizer:fund',
+      actionFingerprint: txHash('fund-action'),
+      events: [{ eventType: 'fixtureFunded', dynamicTransactionHash: true }]
+    })
+    if (reserved === undefined) throw new Error('expected receipt local append reservation')
+    const funded = await reserved.materialize({ transactionHash: `0x${'ab'.repeat(32)}` })
+
+    expect(reserved).toMatchObject({
+      lamportTime: 1,
+      previousEventHash: host.eventHash(created)
+    })
+    expect(funded.lamportTime).toBe(1)
+    expect(funded.previousEventHash).toBe(host.eventHash(created))
+    expect(funded.payload).toEqual({ transactionHash: `0x${'ab'.repeat(32)}` })
+  }, 20_000)
+
+  it('materializes only the operation head and rejects operation-key reuse with changed static action data', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+    const request = {
+      operationKey: 'fixture-p2p:organizer:resolve',
+      actionFingerprint: txHash('resolve-pay-referee'),
+      events: [
+        {
+          eventType: 'fixtureCreated' as const,
+          staticPayload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) }
+        },
+        { eventType: 'fixtureFunded' as const, dynamicTransactionHash: true }
+      ]
+    }
+    const [created, funded] = await host.reserveLocalEvents(request)
+    if (created === undefined || funded === undefined) throw new Error('expected two reserved steps')
+
+    await expect(funded.materialize({ transactionHash: txHash('funded') }))
+      .rejects.toMatchObject({ code: 'LOCAL_APPEND_RESERVATION_PENDING', reason: 'NON_HEAD_MATERIALIZATION' })
+    await created.materialize()
+    await funded.materialize({ transactionHash: txHash('funded') })
+
+    await expect(host.reserveLocalEvents({
+      ...request,
+      actionFingerprint: txHash('resolve-refund-organizer')
+    })).rejects.toMatchObject({ code: 'LOCAL_APPEND_CONFLICT', reason: 'OPERATION_REUSE_MISMATCH' })
+  }, 20_000)
+
+  it('persists exact versioned action material and makes cancellation terminal for stale facades', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const storage = join(setup.root, 'host')
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage
+    })
+    rooms.push(host)
+    const baseKey = 'fixture-p2p:organizer:resolve'
+    const actionFingerprint = txHash('resolve-action-v3')
+    const walletAction = {
+      kind: 'resolveDispute',
+      outcome: 'REFUND_ORGANIZER',
+      reasonHash: txHash('stored-reason'),
+      expectedReportHash: txHash('stored-report'),
+      attemptGeneration: 0
+    }
+    const [stale] = await host.reserveLocalEvents({
+      operationKey: `${baseKey}:attempt:0`,
+      operationBaseKey: baseKey,
+      attemptGeneration: 0,
+      walletAction,
+      actionFingerprint,
+      events: [{
+        eventType: 'organizerRefundReceipt',
+        staticPayload: {
+          action: 'resolveDispute',
+          outcome: 'REFUND_ORGANIZER',
+          reasonHash: walletAction.reasonHash,
+          reportHash: walletAction.expectedReportHash
+        },
+        dynamicTransactionHash: true
+      }]
+    } as never)
+    if (stale === undefined) throw new Error('expected reservation')
+
+    const loaded = await host.loadLocalEventOperation(baseKey)
+    expect(loaded).toMatchObject({
+      status: 'pending',
+      operationKey: `${baseKey}:attempt:0`,
+      operationBaseKey: baseKey,
+      attemptGeneration: 0,
+      actionFingerprint,
+      walletAction
+    })
+    await host.cancelLocalEvents(`${baseKey}:attempt:0`, actionFingerprint, {
+      actionId: txHash('cancelled-action-id'),
+      operationFingerprint: actionFingerprint,
+      state: 'cancelled'
+    } as never)
+    await expect(stale.materialize({ transactionHash: txHash('must-not-materialize') }))
+      .rejects.toMatchObject({ code: 'LOCAL_APPEND_CONFLICT', reason: 'OPERATION_TERMINAL' })
+    expect((await host.snapshot()).events).toHaveLength(0)
+  }, 20_000)
+
+  it('rejects tampered completion markers and permits a new generation only after verified revert', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const storage = join(setup.root, 'host')
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage
+    })
+    rooms.push(host)
+    const baseKey = 'fixture-p2p:organizer:fund'
+    const firstFingerprint = txHash('fund-generation-0')
+    const request = {
+      operationKey: `${baseKey}:attempt:0`,
+      operationBaseKey: baseKey,
+      attemptGeneration: 0,
+      walletAction: { kind: 'fund', attemptGeneration: 0 },
+      actionFingerprint: firstFingerprint,
+      events: [{ eventType: 'fixtureFunded' as const, dynamicTransactionHash: true }]
+    }
+    const [first] = await host.reserveLocalEvents(request as never)
+    if (first === undefined) throw new Error('expected reservation')
+    await writeFile(
+      join(storage, '.matchseal-local-append-outbox', 'head-000000-step-00.json'),
+      '{"version":1,"operationKey":"tampered"}\n',
+      'utf8'
+    )
+    await expect(first.materialize({ transactionHash: txHash('funded') }))
+      .rejects.toMatchObject({ code: 'LOCAL_APPEND_CONFLICT', reason: 'STEP_MARKER_INVALID' })
+
+    await rm(join(storage, '.matchseal-local-append-outbox', 'head-000000-step-00.json'))
+    await host.failLocalEvents(`${baseKey}:attempt:0`, firstFingerprint, {
+      actionId: txHash('reverted-action-id'),
+      operationFingerprint: firstFingerprint,
+      state: 'reverted',
+      transactionHash: txHash('reverted-transaction')
+    })
+    const [retry] = await host.reserveLocalEvents({
+      ...request,
+      operationKey: `${baseKey}:attempt:1`,
+      attemptGeneration: 1,
+      walletAction: { kind: 'fund', attemptGeneration: 1 },
+      actionFingerprint: txHash('fund-generation-1')
+    } as never)
+    expect(retry).toBeDefined()
   }, 20_000)
 
   it('persists the canonical same-writer chain head and max Lamport across restart after a domain rejection', async () => {
@@ -744,7 +1139,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const rejectedDraft = {
       eventId: 'funded-before-create-restart',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xrestart' },
+      payload: { transactionHash: txHash('restart') },
       createdAt: '2026-07-12T00:00:00.000Z'
     } as const
     const rejected = host.sign({
@@ -799,7 +1194,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const rejectedDraft = {
       eventId: 'legacy-funded-before-create',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xlegacy' },
+      payload: { transactionHash: txHash('legacy') },
       createdAt: '2026-07-12T00:00:00.000Z'
     } as const
     const rejected = host.sign({
@@ -853,7 +1248,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const rejected = host.sign({
       eventId: 'stale-empty-head-rejected',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xstale-empty-head' },
+      payload: { transactionHash: txHash('stale-empty-head') },
       createdAt: '2026-07-12T00:00:00.000Z',
       lamportTime: 0,
       previousEventHash: null
@@ -862,7 +1257,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId: 'stale-empty-head-rejected',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xstale-empty-head' },
+      payload: { transactionHash: txHash('stale-empty-head') },
       createdAt: '2026-07-12T00:00:00.000Z'
     })).rejects.toMatchObject({ code: 'LOCAL_APPEND_QUARANTINED', reason: 'FIXTURE_NOT_CREATED' })
     await host.close()
@@ -925,7 +1320,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const funded = await restarted.appendLocalEvent({
       eventId: 'funded-after-stale-max',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xstale-max' },
+      payload: { transactionHash: txHash('stale-max') },
       createdAt: '2026-07-12T00:01:00.000Z'
     })
 
@@ -1213,7 +1608,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId: 'duplicate-local-id',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xduplicate' },
+      payload: { transactionHash: txHash('duplicate') },
       createdAt: '2026-07-12T00:01:00.000Z'
     })).rejects.toMatchObject({ code: 'LOCAL_APPEND_CONFLICT', reason: 'DUPLICATE_EVENT_ID_CONFLICT' })
 
@@ -1227,7 +1622,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await expect(host.appendLocalEvent({
       eventId: 'created-timeout-branch',
       eventType: 'fixtureFunded',
-      payload: { transactionHash: '0xtimeout' },
+      payload: { transactionHash: txHash('timeout') },
       createdAt: '2026-07-12T00:03:00.000Z'
     }, { timeoutMs: 275 })).rejects.toMatchObject({ code: 'LOCAL_APPEND_TIMEOUT' })
 

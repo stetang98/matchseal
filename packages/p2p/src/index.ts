@@ -32,6 +32,9 @@ export {
   type CreateRoomOptions,
   type InviteOptions,
   type JoinRoomOptions,
+  type LocalAppendReservation,
+  type LocalAppendOperationDraft,
+  type LocalEventReservationDraft,
   type LocalEventDraft,
   type MatchRoomLocalAppendErrorCode,
   type RoomSnapshot

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { link, mkdir, open, rename, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 import { DesktopError } from '../shared/contracts.js'
 
@@ -12,6 +12,7 @@ export interface SafeStorageFacade {
 }
 
 const RecordIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const LegacyRolePattern = /^(?:organizer|referee|homeCaptain|awayCaptain)$/
 const PROTECTED_DIRECTORY_MODE = 0o700
 const PROTECTED_FILE_MODE = 0o600
 const MAX_RECORD_BYTES = 256 * 1024
@@ -150,17 +151,18 @@ export class ProtectedStore {
     }
   }
 
-  async #openLeaf(recordId: string, flags: number, mode?: number) {
+  async #readLeaf(recordId: string): Promise<Buffer | null> {
     if (!RecordIdPattern.test(recordId)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
-    await this.#directory()
-    await this.#assertStablePath()
-    return open(join(this.#protectedPath!, `${recordId}.bin`), flags | constants.O_NOFOLLOW, mode)
+    return this.#readTrustedFilename(`${recordId}.bin`)
   }
 
-  async #readLeaf(recordId: string): Promise<Buffer | null> {
+  async #readTrustedFilename(filename: string): Promise<Buffer | null> {
     let handle
     try {
-      handle = await this.#openLeaf(recordId, constants.O_RDONLY)
+      if (!/^[A-Za-z0-9._-]+\.bin$/.test(filename)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
+      await this.#directory()
+      await this.#assertStablePath()
+      handle = await open(join(this.#protectedPath!, filename), constants.O_RDONLY | constants.O_NOFOLLOW)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw error
@@ -179,54 +181,147 @@ export class ProtectedStore {
     }
   }
 
-  async write(recordId: string, protectedValue: string): Promise<void> {
+  async readLegacyRoleProfile(role: string): Promise<string | null> {
     const finishOperation = this.#beginOperation()
     try {
       this.#assertAvailable()
-      if (!RecordIdPattern.test(recordId)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
-      let encrypted: Buffer
+      if (!LegacyRolePattern.test(role)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
+      const legacyRecordId = `profile-${createHash('sha256').update(role).digest('hex')}`
+      const encrypted = await this.#readTrustedFilename(`${legacyRecordId}.bin`)
+      if (encrypted === null) return null
       try {
-        encrypted = this.#safeStorage.encryptString(protectedValue)
+        return this.#safeStorage.decryptString(encrypted)
       } catch {
-        throw new DesktopError('PROTECTED_STORAGE_FAILED')
-      }
-      let temporaryPath: string | null = null
-      let temporaryCreated = false
-      try {
-        if (encrypted.byteLength > MAX_RECORD_BYTES) throw new DesktopError('PROTECTED_STORAGE_FAILED')
-        const directory = await this.#directory()
-        const temporaryLeaf = `${recordId}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
-        await this.#assertStablePath()
-        temporaryPath = join(this.#protectedPath!, temporaryLeaf)
-        const finalPath = join(this.#protectedPath!, `${recordId}.bin`)
-        const handle = await open(
-          temporaryPath,
-          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
-          PROTECTED_FILE_MODE
-        )
-        temporaryCreated = true
-        try {
-          await handle.writeFile(encrypted)
-          await handle.sync()
-          const info = await handle.stat()
-          if (!info.isFile() || info.uid !== ownerUid() || (info.mode & 0o777) !== PROTECTED_FILE_MODE) {
-            throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
-          }
-        } finally {
-          await handle.close()
-        }
-        await rename(temporaryPath, finalPath)
-        await directory.sync()
-      } catch (error) {
-        if (temporaryCreated && temporaryPath !== null) {
-          // A crash or failed rm can leave encrypted temp files. PID/age scans can race a live writer.
-          await rm(temporaryPath, { force: true }).catch(() => undefined)
-        }
-        if (error instanceof DesktopError) throw error
         throw new DesktopError('PROTECTED_STORAGE_FAILED')
       } finally {
         encrypted.fill(0)
       }
+    } finally {
+      finishOperation()
+    }
+  }
+
+  async #writeLeaf(recordId: string, protectedValue: string): Promise<void> {
+    if (!RecordIdPattern.test(recordId)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
+    let encrypted: Buffer
+    try {
+      encrypted = this.#safeStorage.encryptString(protectedValue)
+    } catch {
+      throw new DesktopError('PROTECTED_STORAGE_FAILED')
+    }
+    let temporaryPath: string | null = null
+    let temporaryCreated = false
+    try {
+      if (encrypted.byteLength > MAX_RECORD_BYTES) throw new DesktopError('PROTECTED_STORAGE_FAILED')
+      const directory = await this.#directory()
+      const temporaryLeaf = `${recordId}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+      await this.#assertStablePath()
+      temporaryPath = join(this.#protectedPath!, temporaryLeaf)
+      const finalPath = join(this.#protectedPath!, `${recordId}.bin`)
+      const handle = await open(
+        temporaryPath,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+        PROTECTED_FILE_MODE
+      )
+      temporaryCreated = true
+      try {
+        await handle.writeFile(encrypted)
+        await handle.sync()
+        const info = await handle.stat()
+        if (!info.isFile() || info.uid !== ownerUid() || (info.mode & 0o777) !== PROTECTED_FILE_MODE) {
+          throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
+        }
+      } finally {
+        await handle.close()
+      }
+      await rename(temporaryPath, finalPath)
+      await directory.sync()
+    } catch (error) {
+      if (temporaryCreated && temporaryPath !== null) {
+        // A crash or failed rm can leave encrypted temp files. PID/age scans can race a live writer.
+        await rm(temporaryPath, { force: true }).catch(() => undefined)
+      }
+      if (error instanceof DesktopError) throw error
+      throw new DesktopError('PROTECTED_STORAGE_FAILED')
+    } finally {
+      encrypted.fill(0)
+    }
+  }
+
+  async replaceIfCurrent(recordId: string, expectedValue: string, protectedValue: string): Promise<'replaced' | 'changed' | 'missing'> {
+    const finishOperation = this.#beginOperation()
+    try {
+      this.#assertAvailable()
+      if (!RecordIdPattern.test(recordId)) throw new DesktopError('PROTECTED_STORAGE_PATH_INVALID')
+      const directory = await this.#directory()
+      await this.#assertStablePath()
+
+      // Versions before the append-only CAS protocol could strand this file on crash.
+      // Electron's single-instance lock makes one-time reclamation safe during upgrade.
+      try {
+        await rm(join(this.#protectedPath!, `${recordId}.lock`), { force: true })
+        await directory.sync()
+      } catch {
+        throw new DesktopError('PROTECTED_STORAGE_FAILED')
+      }
+
+      const readCurrent = async (): Promise<string | null> => {
+        const encrypted = await this.#readLeaf(recordId)
+        if (encrypted === null) return null
+        try {
+          return this.#safeStorage.decryptString(encrypted)
+        } catch {
+          throw new DesktopError('PROTECTED_STORAGE_FAILED')
+        } finally {
+          encrypted.fill(0)
+        }
+      }
+
+      const current = await readCurrent()
+      if (current === null) return 'missing'
+      if (current !== expectedValue) return 'changed'
+
+      const expectedHash = createHash('sha256').update(expectedValue).digest('hex')
+      const claimId = `cas-${createHash('sha256').update(`${recordId}\0${expectedHash}`).digest('base64url')}`
+      const proposedClaim = JSON.stringify({
+        version: 1,
+        recordId,
+        expectedHash,
+        replacement: protectedValue
+      })
+      const admission = await this.createIfAbsent(claimId, proposedClaim)
+      const encodedClaim = admission === 'inserted' ? proposedClaim : await this.read(claimId)
+      if (encodedClaim === null) throw new DesktopError('PROTECTED_STORAGE_FAILED')
+
+      let claim: unknown
+      try {
+        claim = JSON.parse(encodedClaim)
+      } catch {
+        throw new DesktopError('PROTECTED_STORAGE_FAILED')
+      }
+      if (typeof claim !== 'object' || claim === null ||
+        Object.keys(claim).toSorted().join(',') !== 'expectedHash,recordId,replacement,version' ||
+        (claim as { readonly version?: unknown }).version !== 1 ||
+        (claim as { readonly recordId?: unknown }).recordId !== recordId ||
+        (claim as { readonly expectedHash?: unknown }).expectedHash !== expectedHash ||
+        typeof (claim as { readonly replacement?: unknown }).replacement !== 'string') {
+        throw new DesktopError('PROTECTED_STORAGE_FAILED')
+      }
+      const replacement = (claim as { readonly replacement: string }).replacement
+      const latest = await readCurrent()
+      if (latest === expectedValue) await this.#writeLeaf(recordId, replacement)
+      else if (latest !== replacement) return 'changed'
+      return replacement === protectedValue ? 'replaced' : 'changed'
+    } finally {
+      finishOperation()
+    }
+  }
+
+  async write(recordId: string, protectedValue: string): Promise<void> {
+    const finishOperation = this.#beginOperation()
+    try {
+      this.#assertAvailable()
+      await this.#writeLeaf(recordId, protectedValue)
     } finally {
       finishOperation()
     }

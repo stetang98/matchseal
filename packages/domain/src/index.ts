@@ -9,6 +9,8 @@ export {
   MatchEventSchema,
   MatchEventTypeSchema,
   MatchRoleSchema,
+  isMatchContentEvent,
+  isMatchContentEventType,
   type Fixture,
   type MatchEvent,
   type MatchEventType,

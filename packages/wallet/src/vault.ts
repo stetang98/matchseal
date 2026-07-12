@@ -1,7 +1,7 @@
-import { encodeFunctionData, keccak256, toHex, type Hex } from 'viem'
+import { decodeFunctionData, encodeFunctionData, getAddress, keccak256, toHex, type Hex } from 'viem'
 
 import vaultArtifact from './generated/MatchVault.json' with { type: 'json' }
-import { walletError } from './errors.js'
+import { WalletError, walletError } from './errors.js'
 import { requireHash } from './network.js'
 import type { MatchSealWalletConfig, VaultAction, VaultApproval, WdkTransaction } from './types.js'
 
@@ -29,8 +29,26 @@ function assertExactKeys(value: Record<string, unknown>, expected: readonly stri
   }
 }
 
+function attemptGeneration(action: VaultAction): number {
+  const value = action.attemptGeneration ?? 0
+  if (!Number.isSafeInteger(value) || value < 0) throw walletError('INVALID_ACTION')
+  return value
+}
+
 function assertExactShape(action: VaultAction, names: readonly string[]): void {
-  assertExactKeys(action as unknown as Record<string, unknown>, ['kind', ...names])
+  const optional = action.attemptGeneration === undefined ? [] : ['attemptGeneration']
+  assertExactKeys(action as unknown as Record<string, unknown>, ['kind', ...names, ...optional])
+}
+
+function canonicalHash(value: unknown): Hex {
+  requireHash(value)
+  return value.toLowerCase() as Hex
+}
+
+function requireUint256(value: unknown): bigint {
+  if (typeof value !== 'bigint') throw walletError('INVALID_UNITS')
+  if (value < 0n || value > MAX_UINT256) throw walletError('INVALID_ACTION')
+  return value
 }
 
 function approvalTuple(value: VaultAction extends never ? never : {
@@ -39,12 +57,13 @@ function approvalTuple(value: VaultAction extends never ? never : {
   readonly deadline: bigint
   readonly signature: Hex
 }): readonly [Hex, bigint, bigint, Hex] {
-  requireHash(value.reportHash)
-  if (typeof value.nonce !== 'bigint' || value.nonce < 0n || typeof value.deadline !== 'bigint' || value.deadline < 0n ||
-      typeof value.signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(value.signature)) {
+  const reportHash = canonicalHash(value.reportHash)
+  const nonce = requireUint256(value.nonce)
+  const deadline = requireUint256(value.deadline)
+  if (typeof value.signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(value.signature)) {
     throw walletError('INVALID_ACTION')
   }
-  return [value.reportHash, value.nonce, value.deadline, value.signature]
+  return [reportHash, nonce, deadline, value.signature]
 }
 
 function cloneApproval(value: unknown): VaultApproval {
@@ -60,96 +79,132 @@ export function snapshotVaultAction(action: VaultAction): VaultAction {
   switch (action.kind) {
     case 'approveFunding':
       assertExactShape(action, ['amount'])
-      if (typeof action.amount !== 'bigint') throw walletError('INVALID_UNITS')
-      return deepFreeze({ kind: action.kind, amount: action.amount })
+      return deepFreeze({ kind: action.kind, amount: requireUint256(action.amount), attemptGeneration: attemptGeneration(action) })
     case 'fund':
     case 'refund':
-    case 'finalizeDisputeTimeout':
       assertExactShape(action, [])
-      return deepFreeze({ kind: action.kind })
-    case 'proposeReport':
-      assertExactShape(action, ['reportHash'])
-      requireHash(action.reportHash)
-      return deepFreeze({ kind: action.kind, reportHash: action.reportHash })
-    case 'settle':
-      assertExactShape(action, ['homeApproval', 'awayApproval'])
+      return deepFreeze({ kind: action.kind, attemptGeneration: attemptGeneration(action) })
+    case 'finalizeDisputeTimeout': {
+      assertExactShape(action, ['expectedReportHash'])
       return deepFreeze({
         kind: action.kind,
-        homeApproval: cloneApproval(action.homeApproval),
-        awayApproval: cloneApproval(action.awayApproval)
+        attemptGeneration: attemptGeneration(action),
+        expectedReportHash: canonicalHash(action.expectedReportHash)
+      })
+    }
+    case 'proposeReport':
+      assertExactShape(action, action.expectedReportHash === undefined ? ['reportHash'] : ['reportHash', 'expectedReportHash'])
+      return deepFreeze({
+        kind: action.kind,
+        reportHash: canonicalHash(action.reportHash),
+        expectedReportHash: canonicalHash(action.expectedReportHash ?? action.reportHash),
+        attemptGeneration: attemptGeneration(action)
+      })
+    case 'settle':
+      assertExactShape(action, action.expectedReportHash === undefined
+        ? ['homeApproval', 'awayApproval']
+        : ['homeApproval', 'awayApproval', 'expectedReportHash'])
+      const homeApproval = cloneApproval(action.homeApproval)
+      const awayApproval = cloneApproval(action.awayApproval)
+      const expectedReportHash = canonicalHash(action.expectedReportHash ?? homeApproval.reportHash)
+      if (homeApproval.reportHash !== expectedReportHash || awayApproval.reportHash !== expectedReportHash) {
+        throw walletError('INVALID_ACTION')
+      }
+      return deepFreeze({
+        kind: action.kind,
+        homeApproval,
+        awayApproval,
+        expectedReportHash,
+        attemptGeneration: attemptGeneration(action)
       })
     case 'openDispute':
-      assertExactShape(action, ['reasonHash'])
-      requireHash(action.reasonHash)
-      return deepFreeze({ kind: action.kind, reasonHash: action.reasonHash })
+      assertExactShape(action, ['reasonHash', 'expectedReportHash'])
+      return deepFreeze({
+        kind: action.kind,
+        reasonHash: canonicalHash(action.reasonHash),
+        expectedReportHash: canonicalHash(action.expectedReportHash),
+        attemptGeneration: attemptGeneration(action)
+      })
     case 'resolveDispute':
-      assertExactShape(action, ['outcome', 'reasonHash'])
-      requireHash(action.reasonHash)
+      assertExactShape(action, ['outcome', 'reasonHash', 'expectedReportHash'])
+      const reasonHash = canonicalHash(action.reasonHash)
       if (!['PAY_REFEREE', 'REFUND_ORGANIZER'].includes(action.outcome)) throw walletError('INVALID_ACTION')
-      return deepFreeze({ kind: action.kind, outcome: action.outcome, reasonHash: action.reasonHash })
+      return deepFreeze({
+        kind: action.kind,
+        outcome: action.outcome,
+        reasonHash,
+        expectedReportHash: canonicalHash(action.expectedReportHash),
+        attemptGeneration: attemptGeneration(action)
+      })
     default:
       throw walletError('INVALID_ACTION')
   }
 }
 
 export function encodeVaultAction(action: VaultAction, config: MatchSealWalletConfig): EncodedVaultAction {
-  if (typeof action !== 'object' || action === null || typeof action.kind !== 'string') throw walletError('INVALID_ACTION')
-  if (action.kind === 'approveFunding') {
-    assertExactShape(action, ['amount'])
-    if (typeof action.amount !== 'bigint') throw walletError('INVALID_UNITS')
-    if (action.amount === MAX_UINT256) throw walletError('INVALID_ACTION')
-    if (action.amount !== config.fee) throw walletError('FUNDING_MISMATCH')
-    return { mode: 'approve', amount: action.amount }
-  }
+  const snapshot = snapshotVaultAction(action)
+  try {
+    const vaultAddress = getAddress(config.vaultAddress)
+    if (snapshot.kind === 'approveFunding') {
+      if (snapshot.amount === MAX_UINT256) throw walletError('INVALID_ACTION')
+      if (snapshot.amount !== config.fee) throw walletError('FUNDING_MISMATCH')
+      return { mode: 'approve', amount: snapshot.amount }
+    }
 
-  let functionName: string
-  let args: readonly unknown[] = []
-  switch (action.kind) {
-    case 'fund':
-    case 'refund':
-    case 'finalizeDisputeTimeout':
-      assertExactShape(action, [])
-      functionName = action.kind
-      break
-    case 'proposeReport':
-      assertExactShape(action, ['reportHash'])
-      requireHash(action.reportHash)
-      functionName = action.kind
-      args = [action.reportHash]
-      break
-    case 'settle':
-      assertExactShape(action, ['homeApproval', 'awayApproval'])
-      functionName = action.kind
-      args = [approvalTuple(cloneApproval(action.homeApproval)), approvalTuple(cloneApproval(action.awayApproval))]
-      break
-    case 'openDispute':
-      assertExactShape(action, ['reasonHash'])
-      requireHash(action.reasonHash)
-      functionName = action.kind
-      args = [action.reasonHash]
-      break
-    case 'resolveDispute':
-      assertExactShape(action, ['outcome', 'reasonHash'])
-      requireHash(action.reasonHash)
-      if (!['PAY_REFEREE', 'REFUND_ORGANIZER'].includes(action.outcome)) throw walletError('INVALID_ACTION')
-      functionName = action.kind
-      args = [action.outcome === 'PAY_REFEREE', action.reasonHash]
-      break
-    default:
-      throw walletError('INVALID_ACTION')
-  }
-  return {
-    mode: 'transaction',
-    to: config.vaultAddress,
-    value: 0n,
-    data: encodeFunctionData({ abi: vaultArtifact.abi, functionName, args } as never),
-    chainId: BigInt(config.chainId)
+    let functionName: string
+    let args: readonly unknown[] = []
+    switch (snapshot.kind) {
+      case 'fund':
+      case 'refund':
+      case 'finalizeDisputeTimeout':
+        functionName = snapshot.kind
+        break
+      case 'proposeReport':
+        functionName = snapshot.kind
+        args = [snapshot.reportHash]
+        break
+      case 'settle':
+        functionName = snapshot.kind
+        args = [approvalTuple(snapshot.homeApproval), approvalTuple(snapshot.awayApproval)]
+        break
+      case 'openDispute':
+        functionName = snapshot.kind
+        args = [snapshot.reasonHash]
+        break
+      case 'resolveDispute':
+        functionName = snapshot.kind
+        args = [snapshot.outcome === 'PAY_REFEREE', snapshot.reasonHash]
+        break
+    }
+    return {
+      mode: 'transaction',
+      to: vaultAddress,
+      value: 0n,
+      data: encodeFunctionData({ abi: vaultArtifact.abi, functionName, args } as never),
+      chainId: BigInt(config.chainId)
+    }
+  } catch (error) {
+    if (error instanceof WalletError) throw error
+    throw walletError('INVALID_ACTION')
   }
 }
 
-export function actionId(address: string, config: MatchSealWalletConfig, encoded: EncodedVaultAction): Hex {
-  const material = encoded.mode === 'approve'
-    ? `${config.chainId}:${address.toLowerCase()}:${config.assetAddress.toLowerCase()}:${config.vaultAddress.toLowerCase()}:approve:${encoded.amount}`
-    : `${config.chainId}:${address.toLowerCase()}:${config.vaultAddress.toLowerCase()}:${encoded.data}`
-  return keccak256(toHex(material))
+export function actionId(
+  address: string,
+  config: MatchSealWalletConfig,
+  encoded: EncodedVaultAction,
+  action?: VaultAction
+): Hex {
+  try {
+    const actionKey = encoded.mode === 'approve'
+      ? 'approveFunding'
+      : decodeFunctionData({ abi: vaultArtifact.abi, data: encoded.data as Hex }).functionName
+    const generation = action?.attemptGeneration ?? 0
+    if (!Number.isSafeInteger(generation) || generation < 0) throw walletError('INVALID_ACTION')
+    const material = `${config.chainId}:${address.toLowerCase()}:${config.vaultAddress.toLowerCase()}:${actionKey}:${generation}`
+    return keccak256(toHex(material))
+  } catch (error) {
+    if (error instanceof WalletError) throw error
+    throw walletError('INVALID_ACTION')
+  }
 }

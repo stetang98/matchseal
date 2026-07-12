@@ -70,7 +70,7 @@ async function protectedEntries(directory: string): Promise<string[]> {
 }
 
 interface ChildResult {
-  readonly result: 'inserted' | 'exists'
+  readonly result: 'inserted' | 'exists' | 'replaced' | 'changed' | 'missing'
   readonly readBack: string | null
 }
 
@@ -259,6 +259,153 @@ main().catch((error) => {
   return runningChild
 }
 
+async function startChildReplaceIfCurrent(
+  directory: string,
+  recordId: string,
+  expectedValue: string,
+  value: string
+): Promise<RunningChild> {
+  const helperPath = join(directory, `child-replace-${Math.random().toString(16).slice(2)}.ts`)
+  await writeFile(helperPath, `
+import { ProtectedStore } from ${JSON.stringify(protectedStorageModuleUrl)}
+import { createInterface } from 'node:readline'
+
+function transform(value: Buffer): Buffer {
+  return Buffer.from(Array.from(value, (byte) => byte ^ 0xa5))
+}
+
+async function waitForStart(): Promise<void> {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+  for await (const line of lines) {
+    lines.close()
+    if (line !== 'START') throw new Error('expected START')
+    return
+  }
+  throw new Error('stdin closed before START')
+}
+
+async function main() {
+  const [directory, recordId, expectedValue, value] = process.argv.slice(2)
+  const store = new ProtectedStore(directory, {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain) => transform(Buffer.from(plain, 'utf8')),
+    decryptString: (encrypted) => transform(encrypted).toString('utf8')
+  })
+
+  let output
+  try {
+    process.stdout.write('READY\\n')
+    await waitForStart()
+    const result = await store.replaceIfCurrent(recordId, expectedValue, value)
+    const readBack = await store.read(recordId)
+    output = { result, readBack }
+  } finally {
+    await store.close()
+  }
+  process.stdout.write('RESULT ' + JSON.stringify(output) + '\\n')
+}
+
+main().catch((error) => {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : 'UNKNOWN'
+  process.stderr.write(String(code))
+  process.exit(1)
+})
+`, 'utf8')
+
+  const child = spawn(process.execPath, [
+    tsxCli,
+    helperPath,
+    directory,
+    recordId,
+    expectedValue,
+    value
+  ], {
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  let closedSeen = false
+  let resolveClosed!: () => void
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve
+  })
+  child.once('close', () => {
+    closedSeen = true
+    resolveClosed()
+  })
+  child.stdin.on('error', () => undefined)
+  let stdout = ''
+  let stderr = ''
+  let readySeen = false
+  let resolveReady!: () => void
+  let rejectReady!: (error: Error) => void
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve
+    rejectReady = reject
+  })
+
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (chunk: string) => {
+    stdout += chunk
+    if (!readySeen && stdout.split('\n').includes('READY')) {
+      readySeen = true
+      resolveReady()
+    }
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    stderr += chunk
+  })
+
+  const result = new Promise<ChildResult>((resolve, reject) => {
+    child.once('error', (error) => {
+      if (!readySeen) rejectReady(error)
+      reject(error)
+    })
+    child.once('close', (code, signal) => {
+      if (!readySeen) {
+        rejectReady(new Error(`child closed before READY: ${stderr}`))
+      }
+      if (code !== 0) {
+        reject(new Error(`child closed ${code ?? signal ?? 'unknown'}: ${stderr}`))
+        return
+      }
+      const resultLine = stdout.split('\n').find((line) => line.startsWith('RESULT '))
+      if (resultLine === undefined) {
+        reject(new Error(`child produced no result: ${stdout}`))
+        return
+      }
+      resolve(JSON.parse(resultLine.slice('RESULT '.length)) as ChildResult)
+    })
+  })
+  void ready.catch(() => undefined)
+  void result.catch(() => undefined)
+
+  let cancelPromise: Promise<void> | null = null
+  const runningChild: RunningChild = {
+    ready,
+    result,
+    closed,
+    start: () => {
+      if (!child.stdin.destroyed) child.stdin.end('START\n')
+    },
+    cancel: () => {
+      if (cancelPromise !== null) return cancelPromise
+      cancelPromise = (async () => {
+        if (!child.stdin.destroyed) child.stdin.end()
+        if (closedSeen) return
+        child.kill('SIGTERM')
+        if (await closesWithin(closed, CHILD_TERMINATION_GRACE_MS)) return
+        child.kill('SIGKILL')
+        if (!await closesWithin(closed, CHILD_FORCE_CLOSE_TIMEOUT_MS)) {
+          throw new Error(`child did not close after SIGKILL: ${child.pid ?? 'unknown pid'}`)
+        }
+      })()
+      return cancelPromise
+    }
+  }
+  spawnedChildren.set(child, runningChild)
+  return runningChild
+}
+
 describe('protected storage', () => {
   it('fails closed when OS encryption is unavailable and writes no plaintext', async () => {
     const directory = await root()
@@ -329,10 +476,63 @@ describe('protected storage', () => {
       expect(firstResult.readBack).toBe(secondResult.readBack)
       expect([firstValue, secondValue]).toContain(firstResult.readBack)
       expect(await createStore(directory).read('identity')).toBe(firstResult.readBack)
-      expect(await protectedEntries(directory)).toEqual(['identity.bin'])
+      expect(await protectedEntries(directory)).toEqual(expect.arrayContaining(['identity.bin']))
+      expect((await protectedEntries(directory)).filter((entry) => entry.endsWith('.lock'))).toEqual([])
     } finally {
       await cancelChildren([firstChild, secondChild])
     }
+  })
+
+  it('compare-and-swaps exactly one replacement across store instances and child processes', async () => {
+    const directory = await root()
+    const first = createStore(directory)
+    const second = createStore(directory)
+    await first.write('identity', 'base-value')
+
+    await expect(first.replaceIfCurrent('missing', 'base-value', 'never')).resolves.toBe('missing')
+    await expect(first.replaceIfCurrent('identity', 'stale-value', 'never')).resolves.toBe('changed')
+    expect(await first.read('identity')).toBe('base-value')
+
+    const [localFirst, localSecond] = await Promise.all([
+      first.replaceIfCurrent('identity', 'base-value', 'local-alpha'),
+      second.replaceIfCurrent('identity', 'base-value', 'local-omega')
+    ])
+    expect([localFirst, localSecond].toSorted()).toEqual(['changed', 'replaced'])
+    const localWinner = await first.read('identity')
+    expect(['local-alpha', 'local-omega']).toContain(localWinner)
+
+    await first.write('identity', 'child-base')
+    const [firstChild, secondChild] = await Promise.all([
+      startChildReplaceIfCurrent(directory, 'identity', 'child-base', 'child-alpha'),
+      startChildReplaceIfCurrent(directory, 'identity', 'child-base', 'child-omega')
+    ])
+
+    try {
+      await waitForChildrenReady([firstChild, secondChild])
+      firstChild.start()
+      secondChild.start()
+      const [firstResult, secondResult] = await Promise.all([firstChild.result, secondChild.result])
+
+      expect([firstResult.result, secondResult.result].toSorted()).toEqual(['changed', 'replaced'])
+      expect(firstResult.readBack).toBe(secondResult.readBack)
+      expect(['child-alpha', 'child-omega']).toContain(firstResult.readBack)
+      expect(await createStore(directory).read('identity')).toBe(firstResult.readBack)
+      expect(await protectedEntries(directory)).toEqual(expect.arrayContaining(['identity.bin']))
+      expect((await protectedEntries(directory)).filter((entry) => entry.endsWith('.lock'))).toEqual([])
+    } finally {
+      await cancelChildren([firstChild, secondChild])
+    }
+  })
+
+  it('recovers without waiting on a crash-left legacy lock file', async () => {
+    const directory = await root()
+    const store = createStore(directory)
+    await store.write('identity', 'base-value')
+    await writeFile(join(directory, 'protected', 'identity.lock'), '999999\n', { mode: 0o600 })
+
+    await expect(store.replaceIfCurrent('identity', 'base-value', 'recovered-value')).resolves.toBe('replaced')
+    expect(await store.read('identity')).toBe('recovered-value')
+    expect(await protectedEntries(directory)).not.toContain('identity.lock')
   })
 
   it('does not leave a sibling waiting when another child fails before READY', async () => {
