@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "verifiedAt": "2026-07-12T10:46:10.799Z",
+  "packages": {
+    "wdk": "1.0.0-beta.14",
+    "evm": "1.0.0-beta.15",
+    "viem": "2.55.0"
+  },
+  "chain": {
+    "name": "sepolia",
+    "id": 11155111
+  },
+  "endpointHost": "ethereum-sepolia-rpc.publicnode.com",
+  "addressHash": "6421745ecfaf6d4026da843ffd107007c3fdba32120f18f097e1c611bd072e09",
+  "shortAddress": "0xbf1b...5EA5",
+  "balanceRead": true,
+  "quoteStatus": "quoted",
+  "typedDataVerified": true,
+  "broadcast": false,
+  "disposed": true
+}

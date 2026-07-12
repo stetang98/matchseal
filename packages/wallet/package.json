@@ -1,0 +1,15 @@
+{
+  "name": "@matchseal/wallet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@matchseal/domain": "0.1.0",
+    "@tetherto/wdk": "1.0.0-beta.14",
+    "@tetherto/wdk-wallet-evm": "1.0.0-beta.15",
+    "viem": "2.55.0"
+  }
+}

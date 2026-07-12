@@ -6,6 +6,7 @@
     { "path": "./packages/proof" },
     { "path": "./packages/p2p" },
     { "path": "./packages/qvac" },
+    { "path": "./packages/wallet" },
     { "path": "./tsconfig.tests.json" }
   ]
 }
