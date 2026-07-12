@@ -444,7 +444,7 @@ describe('public link evidence', () => {
       publicLinks: {
         repository: { status: 'verified', url: 'https://github.com/stetang98/matchseal', checkedAt: VERIFIED_AT },
         demoVideo: { status: 'verified', url: 'https://youtu.be/AbCdEf012_3', checkedAt: VERIFIED_AT },
-        evidenceSite: { status: 'verified', url: 'https://proof.matchseal.example/', checkedAt: VERIFIED_AT }
+        evidenceSite: { status: 'verified', url: 'https://proof.matchseal.dev/evidence', checkedAt: VERIFIED_AT }
       }
     })
     expect(() => ProofManifestSchema.parse(input)).not.toThrow()
@@ -485,11 +485,27 @@ describe('public link evidence', () => {
   it.each([
     'http://proof.matchseal.example/',
     'https://localhost/proof',
+    'https://localhost./proof',
+    'https://foo.localhost./proof',
+    'https://proof.matchseal.dev./proof',
+    'https://host.local./proof',
+    'https://HOST.INTERNAL/proof',
+    'https://host.lan/proof',
+    'https://host.home/proof',
+    'https://host.test/proof',
+    'https://host.invalid/proof',
+    'https://host.example/proof',
     'https://127.0.0.1/proof',
+    'https://100.64.0.1/proof',
+    'https://8.8.8.8/proof',
+    'https://2130706433/proof',
     'https://10.0.0.1/proof',
     'https://172.16.0.1/proof',
     'https://192.168.1.1/proof',
     'https://[::1]/proof',
+    'https://[2001:db8::1]/proof',
+    'https://[::ffff:127.0.0.1]/proof',
+    'https://%6cocalhost/proof',
     'https://user:password@example.com/proof',
     'https://example.com/proof?token=secret',
     'https://example.com/proof#api' + '_key=secret',

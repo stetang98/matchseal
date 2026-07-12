@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { z } from 'zod'
 
 export const SEPOLIA_CHAIN_ID = 11155111 as const
@@ -42,23 +43,28 @@ const DemoVideoUrlSchema = z.string().refine((value) => {
   return /^\/[A-Za-z0-9_-]{11}$/.test(parsed.pathname)
 }, 'Expected a canonical youtu.be video URL')
 
-function isAmbiguousOrPrivateHost(hostname: string): boolean {
+const LocalHostnameSuffixes = ['local', 'internal', 'lan', 'home', 'test', 'invalid', 'example'] as const
+
+function isPublicDnsHostname(hostname: string): boolean {
   const normalized = hostname.toLowerCase()
-  if (!/^[a-z0-9.-]+$/.test(normalized) || normalized.includes('xn--')) return true
-  if (normalized === 'localhost' || normalized.endsWith('.localhost') || normalized.endsWith('.local')) return true
-  if (/^\d+(?:\.\d+){3}$/.test(normalized)) {
-    const octets = normalized.split('.').map(Number)
-    const [first, second] = octets
-    return octets.some((octet) => octet < 0 || octet > 255) || first === 0 || first === 10 ||
-      first === 127 || (first === 169 && second === 254) || (first === 172 && second! >= 16 && second! <= 31) ||
-      (first === 192 && second === 168) || first! >= 224
-  }
-  return normalized.includes(':') || !normalized.includes('.')
+  if (normalized.endsWith('.') || normalized.includes('xn--')) return false
+
+  const unbracketed = normalized.startsWith('[') && normalized.endsWith(']')
+    ? normalized.slice(1, -1)
+    : normalized
+  if (isIP(unbracketed) !== 0) return false
+  if (normalized === 'localhost' || normalized.endsWith('.localhost')) return false
+  if (LocalHostnameSuffixes.some((suffix) => normalized.endsWith(`.${suffix}`))) return false
+
+  const labels = normalized.split('.')
+  return normalized.length <= 253 && labels.length >= 2 && labels.every((label) =>
+    label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+  )
 }
 
 const EvidenceSiteUrlSchema = z.string().refine((value) => {
   const parsed = structurallySafeUrl(value)
-  return parsed !== undefined && !isAmbiguousOrPrivateHost(parsed.hostname.replace(/^\[|\]$/g, ''))
+  return parsed !== undefined && isPublicDnsHostname(parsed.hostname)
 }, 'Expected a canonical public HTTPS evidence-site URL')
 
 const PendingClaimSchema = z.object({ status: z.literal('pending') }).strict()
