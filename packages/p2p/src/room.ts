@@ -29,7 +29,12 @@ import {
   verifyAdmissionRequest,
   type AdmissionRequest
 } from './invite.js'
-import { signEvent, type SigningIdentity } from './crypto.js'
+import {
+  signCanonicalValue,
+  signEvent,
+  verifyCanonicalValue,
+  type SigningIdentity
+} from './crypto.js'
 import {
   applyRoomCommands,
   deserializeFixture,
@@ -46,6 +51,7 @@ import { RecoveringSerialQueue } from './queue.js'
 
 const RoleOrder: readonly MatchRole[] = ['organizer', 'referee', 'homeCaptain', 'awayCaptain']
 const MetadataFilename = '.matchseal-room.json'
+const JoinMetadataFilename = '.matchseal-join.json'
 
 interface HostMetadata {
   readonly version: 1
@@ -59,6 +65,26 @@ const HostMetadataSchema = z.object({
   bootstrapKey: z.string().regex(/^[0-9a-f]{64}$/),
   capabilitySecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   swarmIdentity: z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+}).strict()
+
+interface JoinMetadata {
+  readonly version: 1
+  readonly bootstrapKey: string
+  readonly fixtureHash: string
+  readonly inviteHash: string
+  readonly role: MatchRole
+  readonly signingPublicKey: string
+  readonly writerKey: string
+}
+
+const JoinMetadataSchema = z.object({
+  version: z.literal(1),
+  bootstrapKey: z.string().regex(/^[0-9a-f]{64}$/),
+  fixtureHash: z.string().regex(/^[0-9a-f]{64}$/),
+  inviteHash: z.string().regex(/^[0-9a-f]{64}$/),
+  role: MatchRoleSchema,
+  signingPublicKey: z.string().regex(/^0x[0-9a-fA-F]{88}$/),
+  writerKey: z.string().regex(/^[0-9a-f]{64}$/)
 }).strict()
 
 export interface CreateRoomOptions {
@@ -119,6 +145,11 @@ export interface ConvergenceExpectation {
 export class MatchRoomTimeoutError extends Error {
   readonly code = 'CONVERGENCE_TIMEOUT'
   constructor() { super('CONVERGENCE_TIMEOUT'); this.name = 'MatchRoomTimeoutError' }
+}
+
+export class MatchRoomConvergenceError extends Error {
+  readonly code = 'PEER_ACK_THRESHOLD_TOO_LOW'
+  constructor() { super('PEER_ACK_THRESHOLD_TOO_LOW'); this.name = 'MatchRoomConvergenceError' }
 }
 
 export class MatchRoom {
@@ -245,11 +276,12 @@ export class MatchRoom {
 
   static async join(options: JoinRoomOptions): Promise<MatchRoom> {
     const opened = readInvite(options.invite)
-    if (Date.now() > opened.expiresAt) throw new InviteError('INVITE_EXPIRED')
+    emptyFixtureState(opened.fixture)
     if (normalizeSignerIdentity(options.signingIdentity.publicKey) !==
       normalizeSignerIdentity(roleKey(opened.fixture, opened.role))) {
       throw new Error('JOIN_IDENTITY_MISMATCH')
     }
+    assertSigningIdentity(options.signingIdentity)
     await mkdir(options.storage, { recursive: true })
     const store = new Corestore(options.storage)
     const base = new Autobase<unknown, MatchView>(store, Buffer.from(opened.bootstrapKey, 'hex'), {
@@ -261,7 +293,15 @@ export class MatchRoom {
     let room: MatchRoom | null = null
     try {
       await base.ready()
-      const pendingAdmission = base.writable
+      await refreshBaseView(base)
+      const metadataPath = join(options.storage, JoinMetadataFilename)
+      const metadata = await readJoinMetadata(metadataPath)
+      const expired = Date.now() > opened.expiresAt
+      if (expired && metadata === null) throw new InviteError('INVITE_EXPIRED')
+      if (metadata !== null) {
+        await verifyReopenState(base, opened, options.invite, options.signingIdentity, metadata)
+      }
+      const pendingAdmission = base.writable || metadata !== null
         ? null
         : createAdmissionRequest(options.invite, base.local.key.toString('hex'), options.signingIdentity)
       room = new MatchRoom({
@@ -283,6 +323,10 @@ export class MatchRoom {
           return base.writable
         }, options.timeoutMs ?? 15_000)
         room.#pendingAdmission = null
+      }
+      const admitted = await admissionMetadata(base, opened, options.invite, options.signingIdentity)
+      if (metadata === null) {
+        await writeFile(metadataPath, JSON.stringify(admitted), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
       }
       return room
     } catch (error) {
@@ -358,6 +402,7 @@ export class MatchRoom {
       if (parsed.convergenceHash === convergenceHash && admittedKeys.has(parsed.writerKey)) peerAcknowledgments.push(parsed)
     }
     peerAcknowledgments.sort((left, right) => Buffer.compare(Buffer.from(left.writerKey, 'hex'), Buffer.from(right.writerKey, 'hex')))
+    const distinctWriterCount = admittedKeys.size
     const peerAckCount = new Set(peerAcknowledgments.map(({ writerKey }) => writerKey)).size
     return {
       fixtureId: fixture.fixtureId,
@@ -374,7 +419,7 @@ export class MatchRoom {
       reportHash: materialized.reportHash,
       peerAcknowledgments,
       peerAckCount,
-      converged: admittedWriters.length > 0 && peerAckCount >= admittedWriters.length
+      converged: distinctWriterCount >= 2 && peerAckCount >= 2 && peerAckCount >= distinctWriterCount
     }
   }
 
@@ -411,12 +456,16 @@ export class MatchRoom {
   }
 
   async waitForConvergence(expectation: ConvergenceExpectation): Promise<RoomSnapshot> {
+    if (expectation.peerAckCount !== undefined && expectation.peerAckCount < 2) {
+      throw new MatchRoomConvergenceError()
+    }
     let result: RoomSnapshot | null = null
     await waitFor(async () => {
       const snapshot = await this.snapshot()
       result = snapshot
-      const expectedAcks = expectation.peerAckCount ?? snapshot.admittedWriters.length
-      return matchesExpectation(snapshot, expectation) && snapshot.peerAckCount >= expectedAcks
+      const distinctWriterCount = new Set(snapshot.admittedWriters.map(({ writerKey }) => writerKey)).size
+      const expectedAcks = expectation.peerAckCount ?? Math.max(2, distinctWriterCount)
+      return snapshot.converged && matchesExpectation(snapshot, expectation) && snapshot.peerAckCount >= expectedAcks
     }, expectation.timeoutMs ?? 10_000)
     if (result === null) throw new MatchRoomTimeoutError()
     return result
@@ -558,6 +607,100 @@ function matchesExpectation(snapshot: RoomSnapshot, expectation: Omit<Convergenc
     (expectation.eventCount === undefined || snapshot.eventCount === expectation.eventCount) &&
     (expectation.quarantineCount === undefined || snapshot.quarantineCount === expectation.quarantineCount) &&
     (expectation.reportHash === undefined || snapshot.reportHash === expectation.reportHash)
+}
+
+async function readJoinMetadata(path: string): Promise<JoinMetadata | null> {
+  let encoded: string
+  try {
+    encoded = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new InviteError('JOIN_METADATA_READ_FAILED')
+  }
+  try {
+    const decoded: unknown = JSON.parse(encoded)
+    if (!isBoundedJson(decoded)) throw new Error('invalid')
+    const parsed = JoinMetadataSchema.safeParse(decoded)
+    if (!parsed.success) throw new Error('invalid')
+    return parsed.data
+  } catch {
+    throw new InviteError('JOIN_METADATA_INVALID')
+  }
+}
+
+function hashCanonical(value: unknown): string {
+  return createHash('sha256').update(canonicalBytes(value)).digest('hex')
+}
+
+function hashInvite(invite: string): string {
+  return createHash('sha256').update(invite, 'utf8').digest('hex')
+}
+
+function fixtureHash(fixture: Fixture): string {
+  return hashCanonical(serializeFixture(fixture))
+}
+
+function assertSigningIdentity(identity: SigningIdentity): void {
+  const claim = { purpose: 'matchseal/join-identity/1', signingPublicKey: identity.publicKey }
+  try {
+    const signature = signCanonicalValue(claim, identity)
+    if (verifyCanonicalValue(claim, signature, identity.publicKey)) return
+  } catch {
+    // Normalize key parsing and mismatch failures to the public join error.
+  }
+  throw new Error('JOIN_IDENTITY_MISMATCH')
+}
+
+async function admissionMetadata(
+  base: Autobase<unknown, MatchView>,
+  opened: ReturnType<typeof readInvite>,
+  invite: string,
+  identity: SigningIdentity
+): Promise<JoinMetadata> {
+  await refreshBaseView(base)
+  if (!base.writable) throw new InviteError('JOIN_ADMISSION_MISSING')
+  if (base.key.toString('hex') !== opened.bootstrapKey) throw new InviteError('JOIN_ROOM_MISMATCH')
+  const initEntry = await base.view.get('meta/init')
+  if (initEntry === null) throw new InviteError('JOIN_ADMISSION_MISSING')
+  const init = initEntry.value as { fixture: ReturnType<typeof serializeFixture> }
+  const replicatedFixture = deserializeFixture(init.fixture)
+  emptyFixtureState(replicatedFixture)
+  if (fixtureHash(replicatedFixture) !== fixtureHash(opened.fixture)) throw new InviteError('JOIN_FIXTURE_MISMATCH')
+  const admissionEntry = await base.view.get(`admission/${opened.role}`)
+  if (admissionEntry === null) throw new InviteError('JOIN_ADMISSION_MISSING')
+  const admission = admissionEntry.value as AdmittedWriter
+  const writerKey = base.local.key.toString('hex')
+  if (admission.role !== opened.role || admission.writerKey !== writerKey) throw new InviteError('JOIN_WRITER_MISMATCH')
+  if (normalizeSignerIdentity(admission.signingPublicKey) !== normalizeSignerIdentity(identity.publicKey)) {
+    throw new InviteError('JOIN_IDENTITY_MISMATCH')
+  }
+  return {
+    version: 1,
+    bootstrapKey: opened.bootstrapKey,
+    fixtureHash: fixtureHash(replicatedFixture),
+    inviteHash: hashInvite(invite),
+    role: opened.role,
+    signingPublicKey: identity.publicKey,
+    writerKey
+  }
+}
+
+async function verifyReopenState(
+  base: Autobase<unknown, MatchView>,
+  opened: ReturnType<typeof readInvite>,
+  invite: string,
+  identity: SigningIdentity,
+  metadata: JoinMetadata
+): Promise<void> {
+  const actual = await admissionMetadata(base, opened, invite, identity)
+  if (metadata.bootstrapKey !== actual.bootstrapKey ||
+    metadata.fixtureHash !== actual.fixtureHash ||
+    metadata.inviteHash !== actual.inviteHash ||
+    metadata.role !== actual.role ||
+    metadata.writerKey !== actual.writerKey ||
+    normalizeSignerIdentity(metadata.signingPublicKey) !== normalizeSignerIdentity(actual.signingPublicKey)) {
+    throw new InviteError('JOIN_METADATA_MISMATCH')
+  }
 }
 
 async function closeAllocated(base: Autobase<unknown, MatchView>, store: Corestore): Promise<void> {

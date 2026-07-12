@@ -25,6 +25,7 @@ export {
 } from './invite.js'
 export {
   MatchRoom,
+  MatchRoomConvergenceError,
   MatchRoomTimeoutError,
   type CreateRoomOptions,
   type InviteOptions,

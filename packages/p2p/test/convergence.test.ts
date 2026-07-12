@@ -116,7 +116,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await host.append(signEvent({ ...unsignedValid, eventId: 'wrong-fixture', fixtureId: 'other-fixture' }, setup.organizer))
     await host.append(host.sign({ eventId: 'broken-chain', eventType: 'fixtureFunded', payload: { transactionHash: '0xbroken' }, createdAt: '2026-07-12T00:01:00.000Z', lamportTime: 1, previousEventHash: '0xwrong' }))
 
-    const snapshot = await host.waitForConvergence({ eventCount: 1, quarantineCount: 5, timeoutMs: 5_000 })
+    const snapshot = await host.waitForLocalStability({ eventCount: 1, quarantineCount: 5, timeoutMs: 5_000 })
     expect(snapshot.eventCount).toBe(1)
     expect(snapshot.quarantineReasons).toMatchObject({
       SCHEMA_INVALID: 1,
@@ -290,6 +290,29 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     await Promise.all([host.close(), host.close(), guest.close(), guest.close()])
   }, 15_000)
 
+  it('never reports one-writer network convergence or accepts a threshold below two', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+
+    const local = await host.waitForLocalStability({ eventCount: 0, timeoutMs: 3_000 })
+    expect(new Set(local.admittedWriters.map(({ writerKey }) => writerKey)).size).toBe(1)
+    expect(local.peerAckCount).toBe(1)
+    expect(local.converged).toBe(false)
+    for (const peerAckCount of [0, 1]) {
+      await expect(host.waitForConvergence({ eventCount: 0, peerAckCount, timeoutMs: 250 }))
+        .rejects.toMatchObject({ code: 'PEER_ACK_THRESHOLD_TOO_LOW' })
+    }
+  }, 15_000)
+
   it('does not count an unrelated live swarm connection as a peer acknowledgment', async () => {
     const setup = await harness()
     const testnet = await createLocalP2PTestnet()
@@ -399,7 +422,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     expect((await host.snapshot()).admittedWriters).toHaveLength(2)
   }, 20_000)
 
-  it('restarts from the same Corestore paths and preserves converged state', async () => {
+  it('reopens an admitted guest after invite expiry, appends, and converges while a fresh store is rejected', async () => {
     const setup = await harness()
     const testnet = await createLocalP2PTestnet()
     testnets.push(testnet)
@@ -408,7 +431,8 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     const createOptions = { bootstrap: testnet.bootstrap, fixture: setup.fixture, role: 'organizer' as const, signingIdentity: setup.organizer, storage: hostStorage }
     const host = await MatchRoom.create(createOptions)
     rooms.push(host)
-    const invite = await host.invite({ role: 'referee', expiresAt: Date.now() + 60_000 })
+    const expiresAt = Date.now() + 2_000
+    const invite = await host.invite({ role: 'referee', expiresAt })
     const guest = await MatchRoom.join({ invite, signingIdentity: setup.referee, storage: guestStorage, timeoutMs: 10_000 })
     rooms.push(guest)
     const created = host.sign({ eventId: 'created', eventType: 'fixtureCreated', payload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) }, createdAt: '2026-07-12T00:00:00.000Z', lamportTime: 0, previousEventHash: null })
@@ -419,12 +443,19 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     ])
     const hostWriter = (await host.snapshot()).writerId
     await Promise.all([host.close(), guest.close()])
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, expiresAt - Date.now() + 25)))
     const restartedHost = await MatchRoom.create(createOptions)
     rooms.push(restartedHost)
     const restartedGuest = await MatchRoom.join({ invite, signingIdentity: setup.referee, storage: guestStorage, timeoutMs: 10_000 })
+    await expect(MatchRoom.join({
+      invite,
+      signingIdentity: setup.referee,
+      storage: join(setup.root, 'fresh-expired-guest'),
+      timeoutMs: 500
+    })).rejects.toMatchObject({ code: 'INVITE_EXPIRED' })
     rooms.push(restartedGuest)
-    const funded = restartedHost.sign({ eventId: 'funded-after-restart', eventType: 'fixtureFunded', payload: { transactionHash: '0xrestart' }, createdAt: '2026-07-12T00:01:00.000Z', lamportTime: 1, previousEventHash: restartedHost.eventHash(created) })
-    await restartedHost.append(funded)
+    const kickoff = restartedGuest.sign({ eventId: 'kickoff-after-expiry', eventType: 'kickoff', payload: { minute: 0 }, createdAt: '2026-07-12T00:01:00.000Z', lamportTime: 1, previousEventHash: null })
+    await restartedGuest.append(kickoff)
     const [afterHost, after] = await Promise.all([
       restartedHost.waitForConvergence({ eventCount: 2, peerAckCount: 2, timeoutMs: 15_000 }),
       restartedGuest.waitForConvergence({ eventCount: 2, peerAckCount: 2, timeoutMs: 15_000 })
@@ -434,6 +465,7 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
     expect(after.reportHash).toBe(afterHost.reportHash)
     expect(after.convergenceHash).toBe(afterHost.convergenceHash)
     expect(after.peerAckCount).toBeGreaterThanOrEqual(2)
+    expect(after.events.map(({ eventId }) => eventId)).toContain('kickoff-after-expiry')
     expect(after.convergenceHash).not.toBe(before.convergenceHash)
   }, 30_000)
 

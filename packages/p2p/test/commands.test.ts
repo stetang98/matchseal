@@ -18,6 +18,81 @@ afterEach(async () => {
 })
 
 describe('total replicated command handling', () => {
+  it('quarantines a schema-valid init with collided referee and captain identities', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'matchseal-command-'))
+    roots.push(root)
+    const organizer = createSigningIdentity()
+    const collided = createSigningIdentity()
+    const fixture: Fixture = {
+      fixtureId: 'fixture-invalid-init', homeTeamName: 'Home', awayTeamName: 'Away',
+      organizerPublicKey: organizer.publicKey, refereePublicKey: collided.publicKey,
+      homeCaptainPublicKey: collided.publicKey, awayCaptainPublicKey: createSigningIdentity().publicKey,
+      refereeFeeUnits: 1n
+    }
+    const store = new Corestore(root)
+    const base = new Autobase<unknown, MatchView>(store, null, {
+      valueEncoding: c.json, open: openMatchView, apply: applyRoomCommands
+    })
+    try {
+      await base.ready()
+      await base.append({ kind: 'init', fixture: serializeFixture(fixture), hostWriterKey: base.local.key.toString('hex') })
+      await base.update()
+      await base.view.core.update()
+
+      expect(await base.view.get('meta/init')).toBeNull()
+      const materialized = await base.view.get('meta/materialized')
+      expect(materialized).toBeNull()
+      const records = []
+      for await (const entry of base.view.createReadStream({ gte: 'quarantine/', lt: 'quarantine0' })) records.push(entry.value)
+      expect(records).toEqual([expect.objectContaining({ reason: 'INIT_INVALID', sourceWriterKey: base.local.key.toString('hex') })])
+      expect(JSON.stringify(records)).not.toContain(collided.publicKey)
+    } finally {
+      await Promise.allSettled([base.close()])
+      await Promise.allSettled([store.close()])
+    }
+  })
+
+  it('continues applying a valid init and event after quarantining an invalid init', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'matchseal-command-'))
+    roots.push(root)
+    const organizer = createSigningIdentity()
+    const captain = createSigningIdentity()
+    const validFixture: Fixture = {
+      fixtureId: 'fixture-valid-follow-up', homeTeamName: 'Home', awayTeamName: 'Away',
+      organizerPublicKey: organizer.publicKey, refereePublicKey: createSigningIdentity().publicKey,
+      homeCaptainPublicKey: captain.publicKey, awayCaptainPublicKey: createSigningIdentity().publicKey,
+      refereeFeeUnits: 1n
+    }
+    const invalidFixture = { ...validFixture, refereePublicKey: captain.publicKey }
+    const store = new Corestore(root)
+    const base = new Autobase<unknown, MatchView>(store, null, {
+      valueEncoding: c.json, open: openMatchView, apply: applyRoomCommands
+    })
+    try {
+      await base.ready()
+      const writerKey = base.local.key.toString('hex')
+      await base.append({ kind: 'init', fixture: serializeFixture(invalidFixture), hostWriterKey: writerKey })
+      await base.append({ kind: 'init', fixture: serializeFixture(validFixture), hostWriterKey: writerKey })
+      const event = signEvent({
+        eventId: 'valid-after-invalid-init', fixtureId: validFixture.fixtureId, writerPublicKey: organizer.publicKey,
+        writerRole: 'organizer', lamportTime: 0, previousEventHash: null,
+        createdAt: '2026-07-12T00:00:00.000Z', eventType: 'fixtureCreated',
+        payload: { configurationHash: computeFixtureConfigurationHash(validFixture) }
+      }, organizer)
+      await base.append({ kind: 'event', event })
+      await base.update()
+      await base.view.core.update()
+
+      const materialized = (await base.view.get('meta/materialized'))?.value as MaterializedState
+      expect(materialized.events).toEqual([event])
+      expect(materialized.quarantine).toEqual([expect.objectContaining({ reason: 'INIT_INVALID' })])
+      expect((await base.view.get('meta/init'))?.value).toMatchObject({ fixture: serializeFixture(validFixture) })
+    } finally {
+      await Promise.allSettled([base.close()])
+      await Promise.allSettled([store.close()])
+    }
+  })
+
   it('quarantines every malformed JSON command and applies a valid follow-up without wedging', async () => {
     const root = await mkdtemp(join(tmpdir(), 'matchseal-command-'))
     roots.push(root)

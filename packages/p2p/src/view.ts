@@ -183,6 +183,7 @@ export async function applyRoomCommands(
       if (await initRecord(view) !== null || writerKey !== command.hostWriterKey) continue
       try {
         const fixture = deserializeFixture(command.fixture)
+        emptyFixtureState(fixture)
         await view.put('meta/init', command)
         await view.put('admission/organizer', {
           role: 'organizer', signingPublicKey: fixture.organizerPublicKey, writerKey: command.hostWriterKey
