@@ -4,6 +4,7 @@
   "modelContextTokens": 4096,
   "maxOutputTokens": 384,
   "completionTimeoutMs": 45000,
+  "cancellationGraceMs": 1000,
   "retrievalCapability": "local-rule-search",
   "cachePolicy": "QVAC SDK-managed registry asset cache; model weights are retained on unload"
 }

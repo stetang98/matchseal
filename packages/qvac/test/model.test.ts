@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const sdk = vi.hoisted(() => ({
   loadModel: vi.fn(),
   completion: vi.fn(),
+  cancel: vi.fn(),
   unloadModel: vi.fn(),
   getModelInfo: vi.fn(),
   model: { name: "QWEN3_600M_INST_Q4", registry: "qvac", file: "model.gguf" },
@@ -11,13 +12,17 @@ const sdk = vi.hoisted(() => ({
 vi.mock("@qvac/sdk", () => ({
   loadModel: sdk.loadModel,
   completion: sdk.completion,
+  cancel: sdk.cancel,
   unloadModel: sdk.unloadModel,
   getModelInfo: sdk.getModelInfo,
   QWEN3_600M_INST_Q4: sdk.model,
 }));
 
 describe("QvacSdkRuntime", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sdk.cancel.mockResolvedValue(undefined);
+  });
 
   it("has no import-time model or completion activity", async () => {
     await import("../src/model.js");
@@ -29,6 +34,7 @@ describe("QvacSdkRuntime", () => {
   it("uses the actual 0.14.1 descriptor, canonical final output, and native JSON Schema", async () => {
     sdk.loadModel.mockResolvedValue("real-local-id");
     sdk.completion.mockReturnValue({
+      requestId: "request-123",
       events: (async function* () {})(),
       final: Promise.resolve({ contentText: "{}" }),
     });
@@ -41,12 +47,13 @@ describe("QvacSdkRuntime", () => {
       modelConfig: expect.objectContaining({ ctx_size: 4096 }),
     }));
 
-    const completed = await runtime.complete({
+    const completion = runtime.startCompletion({
       modelId: loaded.modelId,
       system: "system",
       user: "user",
       maxOutputTokens: 384,
     });
+    const completed = await completion.result;
     expect(completed.text).toBe("{}");
     expect(sdk.completion).toHaveBeenCalledWith(expect.objectContaining({
       modelId: "real-local-id",
@@ -70,6 +77,11 @@ describe("QvacSdkRuntime", () => {
       }),
     }));
 
+    await completion.cancel();
+    await completion.cancel();
+    expect(sdk.cancel).toHaveBeenCalledTimes(1);
+    expect(sdk.cancel).toHaveBeenCalledWith({ requestId: "request-123" });
+
     await runtime.unload("real-local-id");
     expect(sdk.unloadModel).toHaveBeenCalledWith({
       modelId: "real-local-id",
@@ -83,6 +95,27 @@ describe("QvacSdkRuntime", () => {
     expect(Object.keys(new QvacSdkRuntime())).not.toEqual(
       expect.arrayContaining(["endpoint", "apiKey", "baseUrl"]),
     );
+  });
+
+  it("attempts targeted cancellation only once when the SDK throws synchronously", async () => {
+    sdk.completion.mockReturnValue({
+      requestId: "request-sync-failure",
+      final: new Promise(() => undefined),
+    });
+    sdk.cancel.mockImplementation(() => {
+      throw new Error("private request detail");
+    });
+    const { QvacSdkRuntime } = await import("../src/model.js");
+    const operation = new QvacSdkRuntime().startCompletion({
+      modelId: "local-model-id",
+      system: "system",
+      user: "user",
+      maxOutputTokens: 32,
+    });
+    await expect(operation.cancel()).rejects.toThrow();
+    await expect(operation.cancel()).rejects.toThrow();
+    expect(sdk.cancel).toHaveBeenCalledTimes(1);
+    expect(sdk.cancel).toHaveBeenCalledWith({ requestId: "request-sync-failure" });
   });
 
   it("reports cache state without exposing cache paths", async () => {

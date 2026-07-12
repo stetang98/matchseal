@@ -1,9 +1,11 @@
 import {
   QWEN3_600M_INST_Q4,
+  cancel,
   completion,
   getModelInfo,
   loadModel,
   unloadModel,
+  type CompletionFinal,
   type ModelProgressUpdate,
 } from "@qvac/sdk";
 
@@ -65,11 +67,16 @@ export interface RuntimeCompletionResult {
   stopReason?: string;
 }
 
+export interface RuntimeCompletionOperation {
+  readonly result: Promise<RuntimeCompletionResult>;
+  cancel(): Promise<void>;
+}
+
 export interface LocalModelRuntime {
   readonly modelConstant: string;
   readonly sdkVersion: string;
   load(): Promise<RuntimeLoadResult>;
-  complete(request: RuntimeCompletionRequest): Promise<RuntimeCompletionResult>;
+  startCompletion(request: RuntimeCompletionRequest): RuntimeCompletionOperation;
   unload(modelId: string): Promise<void>;
 }
 
@@ -107,7 +114,7 @@ export class QvacSdkRuntime implements LocalModelRuntime {
     return { modelId, elapsedMs: performance.now() - startedAt };
   }
 
-  async complete(request: RuntimeCompletionRequest): Promise<RuntimeCompletionResult> {
+  startCompletion(request: RuntimeCompletionRequest): RuntimeCompletionOperation {
     const startedAt = performance.now();
     const run = completion({
       modelId: request.modelId,
@@ -136,11 +143,23 @@ export class QvacSdkRuntime implements LocalModelRuntime {
       emitRawDeltas: false,
       kvCache: false,
     });
-    const final = await run.final;
+    let cancelPromise: Promise<void> | null = null;
     return {
-      text: final.contentText,
-      elapsedMs: performance.now() - startedAt,
-      ...(final.stopReason === undefined ? {} : { stopReason: final.stopReason }),
+      result: run.final.then((final: CompletionFinal) => ({
+        text: final.contentText,
+        elapsedMs: performance.now() - startedAt,
+        ...(final.stopReason === undefined ? {} : { stopReason: final.stopReason }),
+      })),
+      cancel() {
+        if (cancelPromise === null) {
+          try {
+            cancelPromise = cancel({ requestId: run.requestId });
+          } catch (error) {
+            cancelPromise = Promise.reject(error);
+          }
+        }
+        return cancelPromise!;
+      },
     };
   }
 

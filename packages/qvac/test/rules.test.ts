@@ -63,6 +63,21 @@ describe("deterministic lexical retrieval", () => {
     expect(retrieveRuleCards("weather forecast", cards)).toEqual([]);
   });
 
+  it("rejects an unbounded query before tokenizing or reading cards", () => {
+    let cardReads = 0;
+    const unreadableCard = {
+      ...cards[0]!,
+      get title() {
+        cardReads += 1;
+        return "Late tackle";
+      },
+    };
+    expect(() => retrieveRuleCards("x".repeat(4_001), [unreadableCard])).toThrowError(
+      expect.objectContaining({ code: "QVAC_INPUT_INVALID" }),
+    );
+    expect(cardReads).toBe(0);
+  });
+
   it("never labels lexical retrieval as QVAC RAG or embeddings", () => {
     const serialized = JSON.stringify(retrieveRuleCards("restart", cards));
     expect(serialized).toContain("local-rule-search");

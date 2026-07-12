@@ -6,6 +6,7 @@ import { parseDocument } from "yaml";
 import { z } from "zod";
 
 import { QvacError } from "./errors.js";
+import { assertBoundedLocalInput } from "./input.js";
 
 const MAX_RULE_CONTENT_CHARACTERS = 4_000;
 const MAX_RULE_FILE_BYTES = 8_000;
@@ -98,6 +99,7 @@ export function retrieveRuleCards(
   cards: readonly RuleCard[],
   options: { limit?: number } = {},
 ): RuleSearchResult[] {
+  assertBoundedLocalInput(query);
   const queryTokens = new Set(normalizedTokens(query));
   if (queryTokens.size === 0) return [];
   const limit = Math.max(0, Math.min(options.limit ?? 4, 8));

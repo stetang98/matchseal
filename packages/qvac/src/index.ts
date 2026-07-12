@@ -14,12 +14,12 @@ export {
   type LocalModelRuntime,
   type QvacCacheStatus,
   type RuntimeCompletionRequest,
+  type RuntimeCompletionOperation,
   type RuntimeCompletionResult,
   type RuntimeLoadResult,
 } from "./model.js";
+export { MAX_NOTE_BYTES, MAX_NOTE_CHARACTERS, assertBoundedLocalInput } from "./input.js";
 export {
-  MAX_NOTE_BYTES,
-  MAX_NOTE_CHARACTERS,
   MAX_RULE_CONTEXT_BYTES,
   MAX_RULE_CONTEXT_COUNT,
   buildIncidentPrompt,
