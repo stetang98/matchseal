@@ -4,16 +4,46 @@ set -euo pipefail
 contracts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 real_git="$(command -v git)"
 real_jq="$(command -v jq)"
+real_rm="$(command -v rm)"
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/matchseal-bootstrap-test.XXXXXX")"
+success_messages=()
 
 cleanup() {
-  rm -rf "$temporary_root"
+  local status=$?
+
+  trap - EXIT
+  if [[ -n "$temporary_root" ]]; then
+    if ! rm -rf "$temporary_root"; then
+      printf 'bootstrap regression: could not remove temporary root\n' >&2
+      status=1
+    fi
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
 fail() {
   printf 'bootstrap regression: %s\n' "$*" >&2
   exit 1
+}
+
+record_success() {
+  success_messages+=("$1")
+}
+
+finish_success() {
+  local message
+
+  if [[ -n "$temporary_root" ]]; then
+    if ! rm -rf "$temporary_root"; then
+      fail "could not remove temporary root"
+    fi
+    temporary_root=""
+  fi
+  trap - EXIT
+  for message in "${success_messages[@]}"; do
+    printf '%s\n' "$message"
+  done
 }
 
 make_fixture() {
@@ -42,6 +72,15 @@ fi
 if [[ "$failure_mode" == "git-status" && " \$* " == *" status "* ]]; then
   exit 43
 fi
+cleanup_target="\${@: -1}"
+if [[ "$failure_mode" == "bootstrap-cleanup" \
+  && "\${cleanup_target##*/}" == .bootstrap.* ]]; then
+  exit 44
+fi
+if [[ "$failure_mode" == "harness-cleanup" \
+  && "\${cleanup_target##*/}" == matchseal-bootstrap-test.* ]]; then
+  exit 45
+fi
 exec "$real_command" "\$@"
 EOF
   chmod +x "$directory/$command_name"
@@ -62,8 +101,32 @@ assert_failure_without_success() {
   [[ $status -ne 0 ]] || fail "$label unexpectedly exited zero"
   [[ "$output" != *"Dependencies verified"* ]] \
     || fail "$label printed the success message"
-  printf 'bootstrap regression: %s exit=%s success_message=absent\n' "$label" "$status"
+  record_success "bootstrap regression: $label exit=$status success_message=absent"
 }
+
+assert_harness_cleanup_failure_without_success() {
+  local wrapper_dir="$1"
+  local output
+  local status
+
+  set +e
+  output="$(MATCHSEAL_REGRESSION_CLEANUP_PROBE_ONLY=1 \
+    PATH="$wrapper_dir:$PATH" "$contracts_dir/test/bootstrap-regression.sh" 2>&1)"
+  status=$?
+  set -e
+
+  [[ $status -ne 0 ]] || fail "regression harness cleanup failure unexpectedly exited zero"
+  [[ "$output" != *"cleanup probe success"* ]] \
+    || fail "regression harness cleanup failure printed the success message"
+  record_success \
+    "bootstrap regression: harness cleanup failure exit=$status success_message=absent"
+}
+
+if [[ "${MATCHSEAL_REGRESSION_CLEANUP_PROBE_ONLY:-0}" == "1" ]]; then
+  record_success "bootstrap regression: cleanup probe success"
+  finish_success
+  exit 0
+fi
 
 [[ -x "$contracts_dir/script/bootstrap.sh" ]] || fail "bootstrap script is not executable"
 [[ -d "$contracts_dir/lib/forge-std/.git" ]] || fail "run bootstrap before this regression test"
@@ -77,7 +140,7 @@ healthy_second="$($healthy_fixture/script/bootstrap.sh 2>&1)"
 [[ "$healthy_first" == *"Dependencies verified"* ]] || fail "healthy bootstrap did not succeed"
 [[ "$healthy_second" == *"Dependencies verified"* ]] \
   || fail "healthy idempotent bootstrap did not succeed"
-printf 'bootstrap regression: healthy verification runs=2 success_message=present\n'
+record_success "bootstrap regression: healthy verification runs=2 success_message=present"
 
 skip_fixture="$temporary_root/skip-worktree/contracts"
 make_fixture "$skip_fixture"
@@ -109,4 +172,19 @@ write_wrapper "$git_wrappers" jq pass "$real_jq"
 write_wrapper "$git_wrappers" git git-status "$real_git"
 assert_failure_without_success "$git_fixture" "$git_wrappers" "git status failure"
 
-printf 'bootstrap regression: healthy idempotency, index flag rejection, jq failure, and git status failure passed\n'
+cleanup_fixture="$temporary_root/cleanup-failure/contracts"
+make_fixture "$cleanup_fixture"
+cleanup_wrappers="$temporary_root/cleanup-failure/bin"
+write_wrapper "$cleanup_wrappers" jq pass "$real_jq"
+write_wrapper "$cleanup_wrappers" git pass "$real_git"
+write_wrapper "$cleanup_wrappers" rm bootstrap-cleanup "$real_rm"
+assert_failure_without_success "$cleanup_fixture" "$cleanup_wrappers" \
+  "dependency staging cleanup failure"
+
+harness_cleanup_wrappers="$temporary_root/harness-cleanup-failure/bin"
+write_wrapper "$harness_cleanup_wrappers" rm harness-cleanup "$real_rm"
+assert_harness_cleanup_failure_without_success "$harness_cleanup_wrappers"
+
+record_success \
+  "bootstrap regression: healthy idempotency, index flag rejection, jq failure, git status failure, and cleanup failure probes passed"
+finish_success

@@ -268,4 +268,17 @@ while IFS=$'\t' read -r name repository commit; do
   verify_checkout "$name" "$repository" "$commit" "$lib_dir/$name"
 done <"$lock_rows"
 
+if [[ -n "$lock_rows" ]]; then
+  if ! rm -f "$lock_rows"; then
+    fail "could not remove lock parse file"
+  fi
+  lock_rows=""
+fi
+if [[ -n "$staging" ]]; then
+  if ! rm -rf "$staging"; then
+    fail "could not remove dependency staging directory"
+  fi
+  staging=""
+fi
+trap - EXIT
 printf 'Dependencies verified from %s\n' "$lock_file"
