@@ -132,6 +132,8 @@ function harness(overrides: {
     getChainId: vi.fn(async () => overrides.chainId ?? 11_155_111),
     getCode: vi.fn(async () => overrides.code ?? (`0x6001` as Hex)),
     readContract: vi.fn(async ({ functionName }) => values[functionName]),
+    getPendingTransactionCount: vi.fn(async () => 0n),
+    getLatestBlockTimestamp: vi.fn(async () => now),
     getTransactionReceipt: publicReceipt
   }
   return {
@@ -332,7 +334,7 @@ describe('vault action encoding and WDK source guards', () => {
     expect(() => encodeVaultAction({ kind: 'approveFunding', amount: 1_000_000 } as never, config()))
       .toThrowError(expect.objectContaining({ code: 'INVALID_UNITS' }))
     expect(() => encodeVaultAction({ kind: 'approveFunding', amount: (2n ** 256n) - 1n }, config()))
-      .toThrowError(expect.objectContaining({ code: 'FUNDING_MISMATCH' }))
+      .toThrowError(expect.objectContaining({ code: 'INVALID_ACTION' }))
     expect(() => encodeVaultAction({ kind: 'openDispute', reasonHash: `0x${'00'.repeat(32)}` }, config()))
       .toThrowError(expect.objectContaining({ code: 'INVALID_ACTION' }))
     expect(() => encodeVaultAction({
@@ -349,7 +351,7 @@ describe('vault action encoding and WDK source guards', () => {
       readFileSync(resolve(import.meta.dirname, `../src/${file}`), 'utf8')
     ).join('\n')
     for (const method of ['signTypedData', 'verifyTypedData', 'getBalance', 'getTokenBalance',
-      'quoteSendTransaction', 'approve', 'sendTransaction', 'getTransactionReceipt']) {
+      'quoteSendTransaction', 'sendTransaction', 'getTransactionReceipt']) {
       expect(source).toContain(`account.${method}`)
     }
     expect(source).not.toMatch(/createWalletClient|privateKeyToAccount|mnemonicToAccount|sendRawTransaction/)

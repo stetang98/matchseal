@@ -1,12 +1,16 @@
 export { WalletError, type WalletErrorCode } from './errors.js'
-export { validateRpcUrl, validateWalletConfig } from './network.js'
+export { MAX_CONFIGURED_FEE, validateRpcUrl, validateWalletConfig } from './network.js'
+export { createGuardedRpcBoundary, writeProofAfterGuard, type GuardedRpcBoundary } from './rpc-guard.js'
 export { actionId, encodeVaultAction, type EncodedVaultAction } from './vault.js'
-export { assertSanitizedSmokeEvidence, type SmokeEvidence } from './smoke.js'
+export { assertSanitizedSmokeEvidence, isRecognizedInsufficientFundsError, type SmokeEvidence } from './smoke.js'
 export { MatchSealWallet, type ActionQuote, type ActionState, type WalletStatus } from './client.js'
 export {
   SEPOLIA_CHAIN_ID,
   type ApprovalEvidence,
   type ApprovalRequest,
+  type ActionJournal,
+  type ActionJournalRecord,
+  type ActionJournalState,
   type MatchSealWalletConfig,
   type PublicReceipt,
   type ReadClient,

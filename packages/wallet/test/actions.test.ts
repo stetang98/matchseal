@@ -3,6 +3,8 @@ import { keccak256, type Address, type Hex } from 'viem'
 
 import {
   MatchSealWallet,
+  type ActionJournal,
+  type ActionJournalRecord,
   type MatchSealWalletConfig,
   type PublicReceipt,
   type ReadClient,
@@ -64,6 +66,32 @@ interface SetupOptions {
   readonly approve?: () => Promise<{ readonly hash: Hex; readonly fee: bigint }>
   readonly wdkReceipt?: () => Promise<WdkReceipt | null>
   readonly publicReceipt?: () => Promise<PublicReceipt | null>
+  readonly journal?: ActionJournal
+  readonly blockTimestamps?: readonly bigint[]
+  readonly feeRates?: readonly bigint[]
+  readonly reads?: Partial<Record<string, unknown>>
+}
+
+class DurableJournal implements ActionJournal {
+  readonly durability = 'durable' as const
+  readonly records = new Map<Hex, ActionJournalRecord>()
+
+  async get(actionId: Hex): Promise<ActionJournalRecord | null> {
+    return this.records.get(actionId) ?? null
+  }
+
+  async admit(record: ActionJournalRecord): Promise<{ inserted: boolean; record: ActionJournalRecord }> {
+    const existing = this.records.get(record.actionId)
+    if (existing !== undefined) return { inserted: false, record: existing }
+    this.records.set(record.actionId, record)
+    return { inserted: true, record }
+  }
+
+  async update(actionId: Hex, update: Pick<ActionJournalRecord, 'state' | 'knownHash' | 'updatedAt'>): Promise<void> {
+    const current = this.records.get(actionId)
+    if (current === undefined) throw new Error('missing journal record')
+    this.records.set(actionId, { ...current, ...update })
+  }
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -72,7 +100,11 @@ async function setup(options: SetupOptions = {}) {
   const approve = vi.fn(async (_request: unknown) =>
     (options.approve ?? (async () => ({ hash: hash.transaction, fee: 21_000n })))())
   const quote = vi.fn(async () => ({ fee: options.quoteFee ?? 21_000n }))
-  const getFeeRates = vi.fn(async () => ({ normal: options.feeRate ?? 10n, fast: 20n }))
+  const feeRates = [...(options.feeRates ?? [options.feeRate ?? 10n])]
+  const getFeeRates = vi.fn(async () => {
+    const normal = feeRates.length > 1 ? feeRates.shift()! : feeRates[0]!
+    return { normal, fast: normal }
+  })
   const wdkReceipt = vi.fn(options.wdkReceipt ?? (async () => null))
   const publicReceipt = vi.fn(options.publicReceipt ?? (async () => null))
   const values: Record<string, unknown> = {
@@ -85,7 +117,14 @@ async function setup(options: SetupOptions = {}) {
     fixtureConfigHash: hash.fixtureConfig,
     fee: 1_000_000n,
     disputeDeadline: now + 3_600n,
-    resolutionDeadline: now + 7_200n
+    resolutionDeadline: now + 7_200n,
+    funded: false,
+    disputed: false,
+    settled: false,
+    refunded: false,
+    proposedReportHash: `0x${'00'.repeat(32)}`,
+    nonces: 4n,
+    ...options.reads
   }
   const account: WdkAccount = {
     getAddress: vi.fn(async () => address.account),
@@ -104,15 +143,22 @@ async function setup(options: SetupOptions = {}) {
     getChainId: vi.fn(async () => 11_155_111),
     getCode: vi.fn(async () => code),
     readContract: vi.fn(async ({ functionName }) => values[functionName]),
+    getPendingTransactionCount: vi.fn(async () => 9n),
+    getLatestBlockTimestamp: vi.fn(async () => {
+      const timestamps = options.blockTimestamps ?? [now]
+      return timestamps[Math.min(vi.mocked(reader.getLatestBlockTimestamp).mock.calls.length - 1, timestamps.length - 1)]!
+    }),
     getTransactionReceipt: publicReceipt as ReadClient['getTransactionReceipt']
   }
+  const journal = options.journal ?? new DurableJournal()
   const subject = await MatchSealWallet.create(config(), {
     createWdk: async () => ({ runtime, account }),
     createReadClient: () => reader,
     recoverTypedDataAddress: vi.fn(),
-    now: () => now
+    now: () => now,
+    actionJournal: journal
   })
-  return { subject, send, approve, quote, getFeeRates, wdkReceipt, publicReceipt, reader }
+  return { subject, send, approve, quote, getFeeRates, wdkReceipt, publicReceipt, reader, journal, account, runtime }
 }
 
 const fund: VaultAction = { kind: 'fund' }
@@ -157,24 +203,32 @@ describe('quotes and sends through WDK', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('uses exact-amount WDK approve and WDK sendTransaction for contract calls', async () => {
+  it('uses exact approval calldata through WDK sendTransaction', async () => {
     const { subject, approve, send } = await setup()
     await subject.sendVaultAction({ kind: 'approveFunding', amount: 1_000_000n })
-    expect(approve).toHaveBeenCalledWith({
-      token: address.asset,
-      spender: address.vault,
-      amount: 1_000_000n
-    })
-    expect(send).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      to: address.asset,
+      value: 0n,
+      data: expect.stringMatching(/^0x095ea7b3/),
+      maxFeePerGas: 10n
+    }))
 
     await subject.sendVaultAction(fund)
-    expect(send).toHaveBeenCalledOnce()
-    expect(send.mock.calls[0]?.[0]).toMatchObject({
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
       to: address.vault,
       value: 0n,
       chainId: 11_155_111n,
       maxFeePerGas: 10n
     })
+  })
+
+  it('requotes immediately before send and aborts when the fee rate rises above cap', async () => {
+    const { subject, send, getFeeRates } = await setup({ feeRates: [10n, 101n] })
+    await expect(subject.sendVaultAction(fund)).rejects.toMatchObject({ code: 'FEE_CAP_EXCEEDED' })
+    expect(getFeeRates).toHaveBeenCalledTimes(2)
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('coalesces concurrent double clicks to one WDK broadcast', async () => {
@@ -207,27 +261,25 @@ describe('unknown broadcast and reconciliation', () => {
       hash: hash.transaction,
       state: 'submitted'
     })
-    await expect(subject.sendVaultAction(fund)).rejects.toMatchObject({ code: 'TRANSACTION_PENDING' })
+    await expect(subject.sendVaultAction(fund)).resolves.toMatchObject({ state: 'pending', hash: hash.transaction })
     expect(send).toHaveBeenCalledOnce()
     expect(wdkReceipt).toHaveBeenCalledWith(hash.transaction)
     expect(publicReceipt).toHaveBeenCalledWith({ hash: hash.transaction })
   })
 
-  it('requires explicit external evidence before resetting an unknown action', async () => {
-    let attempts = 0
-    const { subject } = await setup({ send: async () => {
-      attempts += 1
-      if (attempts === 1) throw new Error('timeout')
-      return { hash: hash.secondTransaction, fee: 21_000n }
-    } })
+  it('keeps a hashless unknown terminal across wallet recreation', async () => {
+    const journal = new DurableJournal()
+    const first = await setup({ journal, send: async () => { throw new Error('timeout') } })
+    await expect(first.subject.sendVaultAction(fund)).rejects.toMatchObject({ code: 'BROADCAST_UNKNOWN' })
+    const second = await setup({ journal, send: async () => ({ hash: hash.secondTransaction, fee: 21_000n }) })
+    await expect(second.subject.sendVaultAction(fund)).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
+    expect(second.send).not.toHaveBeenCalled()
+  })
+
+  it('does not expose any caller-supplied evidence unlock', async () => {
+    const { subject } = await setup({ send: async () => { throw new Error('timeout') } })
     await expect(subject.sendVaultAction(fund)).rejects.toMatchObject({ code: 'BROADCAST_UNKNOWN' })
-    const actionId = (await subject.reconcileVaultAction(fund)).actionId
-    await expect(subject.resetUnknownAction(actionId, {
-      evidenceHash: '0x1234' as Hex,
-      checkedAtBlock: 1n
-    })).rejects.toMatchObject({ code: 'RECONCILIATION_REQUIRED' })
-    await subject.resetUnknownAction(actionId, { evidenceHash: hash.evidence, checkedAtBlock: 1n })
-    await expect(subject.sendVaultAction(fund)).resolves.toMatchObject({ hash: hash.secondTransaction })
+    expect('resetUnknownAction' in subject).toBe(false)
   })
 
   it('returns identical reconciliation state without side effects', async () => {
@@ -246,7 +298,7 @@ describe('receipt validation', () => {
     await expect(pending.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'TRANSACTION_PENDING' })
 
     const reverted = await setup({
-      wdkReceipt: async () => ({ hash: hash.transaction, status: 0 }),
+      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 0 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'reverted' })
     })
     await expect(reverted.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'TRANSACTION_REVERTED' })
@@ -254,13 +306,13 @@ describe('receipt validation', () => {
 
   it('requires matching successful WDK and independent Sepolia receipts', async () => {
     const mismatch = await setup({
-      wdkReceipt: async () => ({ hash: hash.secondTransaction, status: 1 }),
+      wdkReceipt: async () => ({ transactionHash: hash.secondTransaction, status: 1 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'success' })
     })
     await expect(mismatch.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({ code: 'RECEIPT_MISMATCH' })
 
     const success = await setup({
-      wdkReceipt: async () => ({ hash: hash.transaction, status: 1 }),
+      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 1 }),
       publicReceipt: async () => ({ transactionHash: hash.transaction, status: 'success' })
     })
     await expect(success.subject.waitForReceipt(hash.transaction)).resolves.toMatchObject({
@@ -271,7 +323,7 @@ describe('receipt validation', () => {
 
   it('does not report success when the independent RPC drops', async () => {
     const dropped = await setup({
-      wdkReceipt: async () => ({ hash: hash.transaction, status: 1 }),
+      wdkReceipt: async () => ({ transactionHash: hash.transaction, status: 1 }),
       publicReceipt: async () => { throw new Error('rpc dropped') }
     })
     await expect(dropped.subject.waitForReceipt(hash.transaction)).rejects.toMatchObject({

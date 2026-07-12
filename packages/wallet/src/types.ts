@@ -37,7 +37,7 @@ export interface WdkResult {
 }
 
 export interface WdkReceipt {
-  readonly hash?: string
+  readonly transactionHash?: string
   readonly status?: number | bigint | string | null
 }
 
@@ -73,7 +73,36 @@ export interface ReadClient {
   getChainId(): Promise<number>
   getCode(request: { readonly address: Address }): Promise<Hex | undefined>
   readContract(request: ReadContractRequest): Promise<unknown>
+  getPendingTransactionCount(request: { readonly address: Address }): Promise<bigint>
+  getLatestBlockTimestamp(): Promise<bigint>
   getTransactionReceipt(request: { readonly hash: Hex }): Promise<PublicReceipt | null>
+}
+
+export type ActionJournalState = 'intent' | 'unknown' | 'submitted' | 'pending' | 'confirmed' | 'reverted'
+
+export interface ActionJournalRecord {
+  readonly actionId: Hex
+  readonly account: Address
+  readonly chainId: number
+  readonly vault: Address
+  readonly encodedDataHash: Hex
+  readonly state: ActionJournalState
+  readonly knownHash?: Hex
+  readonly preBroadcastPendingNonce: bigint
+  readonly createdAt: bigint
+  readonly updatedAt: bigint
+}
+
+export interface ActionJournal {
+  /** The implementation must persist across process and wallet-instance lifetimes. */
+  readonly durability: 'durable'
+  get(actionId: Hex): Promise<ActionJournalRecord | null>
+  /** Atomically inserts when absent and otherwise returns the existing record. */
+  admit(record: ActionJournalRecord): Promise<{ readonly inserted: boolean; readonly record: ActionJournalRecord }>
+  update(
+    actionId: Hex,
+    update: Pick<ActionJournalRecord, 'state' | 'knownHash' | 'updatedAt'>
+  ): Promise<void>
 }
 
 export interface WdkFactoryResult {
@@ -89,6 +118,7 @@ export interface WalletDependencies {
     readonly signature: Hex
   }) => Promise<Address>
   readonly now: () => bigint
+  readonly actionJournal?: ActionJournal
 }
 
 export interface VaultApproval {

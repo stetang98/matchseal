@@ -24,6 +24,9 @@ export type WalletErrorCode =
   | 'TRANSACTION_REVERTED'
   | 'RECEIPT_MISMATCH'
   | 'RECONCILIATION_REQUIRED'
+  | 'DURABLE_JOURNAL_REQUIRED'
+  | 'JOURNAL_FAILED'
+  | 'ACTION_NOT_ALLOWED'
 
 export class WalletError extends Error {
   readonly code: WalletErrorCode

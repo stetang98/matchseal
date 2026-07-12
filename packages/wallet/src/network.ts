@@ -1,4 +1,4 @@
-import { createPublicClient, http, isAddress, keccak256, webSocket, type Address, type Hex } from 'viem'
+import { createPublicClient, getAddress, http, isAddress, keccak256, webSocket, type Address, type Hex } from 'viem'
 import { sepolia } from 'viem/chains'
 
 import vaultArtifact from './generated/MatchVault.json' with { type: 'json' }
@@ -9,6 +9,10 @@ const ZERO_ADDRESS = `0x${'00'.repeat(20)}`
 const HEX_32 = /^0x[0-9a-fA-F]{64}$/
 const ZERO_HASH = /^0x0{64}$/i
 const SECRET_QUERY_NAME = /(?:key|secret|token|credential|password|auth|signature)/i
+const MAX_UINT256 = (2n ** 256n) - 1n
+
+// Base units only. This limits a configured fixture fee to one trillion token base units.
+export const MAX_CONFIGURED_FEE = 1_000_000_000_000n
 
 function requireBigInt(value: unknown, positive = false): asserts value is bigint {
   if (typeof value !== 'bigint' || (positive ? value <= 0n : value < 0n)) {
@@ -55,9 +59,36 @@ export function validateWalletConfig(config: MatchSealWalletConfig): MatchSealWa
   requireBigInt(config.resolutionDeadline, true)
   requireBigInt(config.maxFeePerGas, true)
   requireBigInt(config.maxTotalFee, true)
-  if (config.resolutionDeadline <= config.disputeDeadline || typeof config.recoveryWords !== 'string' ||
+  if (config.fee === MAX_UINT256 || config.fee > MAX_CONFIGURED_FEE ||
+      config.resolutionDeadline <= config.disputeDeadline || typeof config.recoveryWords !== 'string' ||
       config.recoveryWords.trim().length === 0) throw walletError('INVALID_CONFIG')
-  return config
+  const snapshot: MatchSealWalletConfig = {
+    chainId: config.chainId,
+    rpcUrl: validateRpcUrl(config.rpcUrl).toString(),
+    vaultAddress: getAddress(config.vaultAddress),
+    assetAddress: getAddress(config.assetAddress),
+    expectedRuntimeHash: config.expectedRuntimeHash.toLowerCase() as Hex,
+    organizer: getAddress(config.organizer),
+    referee: getAddress(config.referee),
+    homeCaptain: getAddress(config.homeCaptain),
+    awayCaptain: getAddress(config.awayCaptain),
+    fixtureId: config.fixtureId.toLowerCase() as Hex,
+    fixtureConfigHash: config.fixtureConfigHash.toLowerCase() as Hex,
+    fee: config.fee,
+    disputeDeadline: config.disputeDeadline,
+    resolutionDeadline: config.resolutionDeadline,
+    maxFeePerGas: config.maxFeePerGas,
+    maxTotalFee: config.maxTotalFee,
+    recoveryWords: config.recoveryWords.trim().replace(/\s+/g, ' ')
+  }
+  return deepFreeze(snapshot)
+}
+
+function deepFreeze<T extends object>(value: T): T {
+  for (const nested of Object.values(value)) {
+    if (typeof nested === 'object' && nested !== null && !Object.isFrozen(nested)) deepFreeze(nested)
+  }
+  return Object.freeze(value)
 }
 
 export function endpointHost(config: MatchSealWalletConfig): string {
@@ -77,6 +108,10 @@ export function createProductionReadClient(config: MatchSealWalletConfig): ReadC
       functionName,
       ...(args === undefined ? {} : { args })
     } as never),
+    getPendingTransactionCount: async ({ address }) => BigInt(
+      await client.getTransactionCount({ address, blockTag: 'pending' })
+    ),
+    getLatestBlockTimestamp: async () => (await client.getBlock({ blockTag: 'latest' })).timestamp,
     getTransactionReceipt: async ({ hash }) => {
       try {
         return await client.getTransactionReceipt({ hash })

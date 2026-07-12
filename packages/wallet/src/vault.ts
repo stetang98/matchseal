@@ -5,6 +5,8 @@ import { walletError } from './errors.js'
 import { requireHash } from './network.js'
 import type { MatchSealWalletConfig, VaultAction, WdkTransaction } from './types.js'
 
+const MAX_UINT256 = (2n ** 256n) - 1n
+
 export type EncodedVaultAction =
   | { readonly mode: 'approve'; readonly amount: bigint }
   | ({ readonly mode: 'transaction' } & WdkTransaction)
@@ -36,6 +38,7 @@ export function encodeVaultAction(action: VaultAction, config: MatchSealWalletCo
   if (action.kind === 'approveFunding') {
     assertExactShape(action, ['amount'])
     if (typeof action.amount !== 'bigint') throw walletError('INVALID_UNITS')
+    if (action.amount === MAX_UINT256) throw walletError('INVALID_ACTION')
     if (action.amount !== config.fee) throw walletError('FUNDING_MISMATCH')
     return { mode: 'approve', amount: action.amount }
   }

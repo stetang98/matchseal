@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { assertSanitizedSmokeEvidence, type SmokeEvidence } from '../src/index.js'
+import { assertSanitizedSmokeEvidence, isRecognizedInsufficientFundsError, type SmokeEvidence } from '../src/index.js'
 
 const valid: SmokeEvidence = {
   version: 1,
@@ -44,7 +44,7 @@ describe('smoke evidence', () => {
     )
   })
 
-  it('uses genuine WDK methods and contains no broadcast path', () => {
+  it('uses genuine WDK methods behind a runtime broadcast guard', () => {
     const source = readFileSync(resolve(import.meta.dirname, '../../../scripts/wdk-smoke.mjs'), 'utf8')
     for (const fragment of [
       'WDK.getRandomSeedPhrase',
@@ -59,8 +59,17 @@ describe('smoke evidence', () => {
       'runtime.dispose'
     ]) expect(source).toContain(fragment)
     expect(source).not.toMatch(/account\.(?:approve|sendTransaction|transfer|signTransaction)\s*\(/)
-    expect(source).toContain('broadcast: false')
-    expect(source.indexOf('runtime.dispose')).toBeLessThan(source.indexOf('await writeProof(evidence)'))
+    expect(source).toContain('createGuardedRpcBoundary')
+    expect(source).toContain('guard.counters.broadcastAttempts !== 0')
+    expect(source).toContain('writeProofAfterGuard')
+    expect(source.indexOf('await guard.close')).toBeLessThan(source.indexOf('await writeProofAfterGuard'))
+  })
+
+  it('classifies only exact insufficient-funds codes or causes as faucet warnings', () => {
+    expect(isRecognizedInsufficientFundsError({ code: 'INSUFFICIENT_FUNDS' })).toBe(true)
+    expect(isRecognizedInsufficientFundsError({ cause: { code: 'INSUFFICIENT_FUNDS' } })).toBe(true)
+    expect(isRecognizedInsufficientFundsError({ code: -32000, message: 'insufficient funds' })).toBe(false)
+    expect(isRecognizedInsufficientFundsError(new Error('insufficient funds'))).toBe(false)
   })
 
   it('validates the mechanically generated proof and exact package pins', () => {

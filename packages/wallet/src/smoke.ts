@@ -20,6 +20,18 @@ export interface SmokeEvidence {
   readonly disposed: true
 }
 
+export function isRecognizedInsufficientFundsError(error: unknown): boolean {
+  let current: unknown = error
+  const visited = new Set<unknown>()
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null && !visited.has(current); depth += 1) {
+    visited.add(current)
+    const candidate = current as { readonly code?: unknown; readonly cause?: unknown }
+    if (candidate.code === 'INSUFFICIENT_FUNDS') return true
+    current = candidate.cause
+  }
+  return false
+}
+
 function exactKeys(value: object, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort()
   const sorted = [...expected].sort()
