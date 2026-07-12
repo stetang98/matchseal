@@ -458,6 +458,9 @@ describe('public link evidence', () => {
   })
 
   it.each([
+    'https://github.com/stetang98/matchseal/',
+    'https://github.com/stetang98//matchseal',
+    'https://github.com/stetang98/matchseal.git',
     'https://github.com/stetang98/api%5Fkey',
     'https://github.com/stetang98/api%255Fkey',
     'https://user:password@github.com/stetang98/matchseal',
@@ -470,6 +473,10 @@ describe('public link evidence', () => {
     'https://github.com/stetang98/%2e%2e'
   ])('rejects non-canonical repository URL %s', (url) => {
     expectVerifiedLinkRejected('repository', url)
+  })
+
+  it('accepts the exact canonical repository path', () => {
+    expectVerifiedLinkAccepted('repository', 'https://github.com/stetang98/matchseal')
   })
 
   it.each([
@@ -507,6 +514,10 @@ describe('public link evidence', () => {
     'https://host.test/proof',
     'https://host.invalid/proof',
     'https://host.example/proof',
+    'https://service.onion/proof',
+    'https://service.localdomain/proof',
+    'https://service.unknown/proof',
+    'https://intranet/proof',
     'https://127.0.0.1/proof',
     'https://100.64.0.1/proof',
     'https://8.8.8.8/proof',
@@ -527,6 +538,15 @@ describe('public link evidence', () => {
     'https://example.com/api%255Fkey'
   ])('rejects unsafe evidence-site URL %s', (url) => {
     expectVerifiedLinkRejected('evidenceSite', url)
+  })
+
+  it.each([
+    'https://proof.matchseal.dev/evidence',
+    'https://example.co.uk/proof',
+    'https://stetang98.github.io/matchseal/proof',
+    'https://matchseal.pages.dev/evidence'
+  ])('accepts a publicly registrable evidence-site URL %s', (url) => {
+    expectVerifiedLinkAccepted('evidenceSite', url)
   })
 })
 
@@ -656,4 +676,14 @@ function expectVerifiedLinkRejected(
     [field]: { status: 'verified', url, checkedAt: VERIFIED_AT }
   } as ProofManifest['publicLinks']
   expect(() => ProofManifestSchema.parse(manifest({ publicLinks }))).toThrow()
+}
+
+function expectVerifiedLinkAccepted(
+  field: 'repository' | 'demoVideo' | 'evidenceSite',
+  url: string
+): void {
+  const publicLinks = {
+    [field]: { status: 'verified', url, checkedAt: VERIFIED_AT }
+  } as ProofManifest['publicLinks']
+  expect(() => ProofManifestSchema.parse(manifest({ publicLinks }))).not.toThrow()
 }

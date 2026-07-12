@@ -1,4 +1,5 @@
 import { isIP } from 'node:net'
+import { parse as parseDomain } from 'tldts'
 import { z } from 'zod'
 
 export const SEPOLIA_CHAIN_ID = 11155111 as const
@@ -31,10 +32,10 @@ function structurallySafeUrl(value: string): URL | undefined {
 const RepositoryUrlSchema = z.string().refine((value) => {
   const parsed = structurallySafeUrl(value)
   if (parsed === undefined || parsed.hostname !== 'github.com') return false
-  const segments = parsed.pathname.split('/').filter(Boolean)
-  return segments.length === 2 &&
-    /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(segments[0] ?? '') &&
-    /^(?!\.)(?!.*\.git$)[A-Za-z0-9._-]{1,100}$/.test(segments[1] ?? '')
+  const path = /^\/([^/]+)\/([^/]+)$/.exec(parsed.pathname)
+  return path !== null &&
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(path[1] ?? '') &&
+    /^(?!\.)(?!.*\.git$)[A-Za-z0-9._-]{1,100}$/i.test(path[2] ?? '')
 }, 'Expected a canonical GitHub repository URL')
 
 const DemoVideoUrlSchema = z.string().refine((value) => {
@@ -42,8 +43,6 @@ const DemoVideoUrlSchema = z.string().refine((value) => {
   if (parsed === undefined || parsed.hostname !== 'youtu.be') return false
   return /^\/[A-Za-z0-9_-]{11}$/.test(parsed.pathname)
 }, 'Expected a canonical youtu.be video URL')
-
-const LocalHostnameSuffixes = ['local', 'internal', 'lan', 'home', 'test', 'invalid', 'example'] as const
 
 function isPublicDnsHostname(hostname: string): boolean {
   const normalized = hostname.toLowerCase()
@@ -54,12 +53,20 @@ function isPublicDnsHostname(hostname: string): boolean {
     : normalized
   if (isIP(unbracketed) !== 0) return false
   if (normalized === 'localhost' || normalized.endsWith('.localhost')) return false
-  if (LocalHostnameSuffixes.some((suffix) => normalized.endsWith(`.${suffix}`))) return false
 
   const labels = normalized.split('.')
-  return normalized.length <= 253 && labels.length >= 2 && labels.every((label) =>
+  if (normalized.length > 253 || labels.length < 2 || !labels.every((label) =>
     label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
-  )
+  )) return false
+
+  const domain = parseDomain(normalized, {
+    allowPrivateDomains: true,
+    detectSpecialUse: true,
+    extractHostname: false
+  })
+  return domain.domain !== null &&
+    domain.isSpecialUse === false &&
+    (domain.isIcann === true || domain.isPrivate === true)
 }
 
 const EvidenceSiteUrlSchema = z.string().refine((value) => {
