@@ -13,8 +13,8 @@
     "check:runtime": "node scripts/check-runtime.mjs",
     "review:secrets": "node scripts/secret-scan.mjs",
     "verify:p2p": "tsx scripts/p2p-verify.mjs",
-    "verify:qvac": "npm test -- packages/qvac && tsc -p packages/qvac/tsconfig.json --pretty false",
-    "verify:wdk": "npm test -- packages/wallet && tsc -p packages/wallet/tsconfig.json --pretty false && node scripts/wdk-smoke.mjs",
+    "verify:qvac": "vitest run packages/qvac && tsc -p packages/qvac/tsconfig.json --pretty false",
+    "verify:wdk": "vitest run packages/wallet && tsc -p packages/wallet/tsconfig.json --pretty false && node scripts/wdk-smoke.mjs",
     "check": "npm run check:runtime && npm run test && npm run typecheck && npm run review:secrets"
   },
   "devDependencies": {
