@@ -11,7 +11,7 @@ const AddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/)
 const SafeIdentifierSchema = z.string().min(1).max(200).regex(/^[\x20-\x7E]+$/)
 const SafeReasonSchema = z.string().min(1).max(500).regex(/^[\x20-\x7E]+$/)
 
-const UnsafeUrlCharacterPattern = /[\u0000-\u001F\u007F%\\]/
+const UnsafeUrlCharacterPattern = /[\u0000-\u001F\u007F%\\?#]/
 const SensitivePathSegmentPattern = /^(?:api[_ .-]?key|token|access[_ .-]?token|auth|credential|password|passwd|private[_ .-]?key|secret|seed|mnemonic)$/i
 
 function structurallySafeUrl(value: string): URL | undefined {

@@ -482,6 +482,18 @@ describe('public link evidence', () => {
     expectVerifiedLinkRejected('demoVideo', url)
   })
 
+  it.each(['?', '#', '?#'])('rejects repository URL with raw trailing delimiter %s', (delimiter) => {
+    expectVerifiedLinkRejected('repository', `https://github.com/stetang98/matchseal${delimiter}`)
+  })
+
+  it.each(['?', '#', '?#'])('rejects demo URL with raw trailing delimiter %s', (delimiter) => {
+    expectVerifiedLinkRejected('demoVideo', `https://youtu.be/AbCdEf012_3${delimiter}`)
+  })
+
+  it.each(['?', '#', '?#'])('rejects evidence-site URL with raw trailing delimiter %s', (delimiter) => {
+    expectVerifiedLinkRejected('evidenceSite', `https://proof.matchseal.dev/evidence${delimiter}`)
+  })
+
   it.each([
     'http://proof.matchseal.example/',
     'https://localhost/proof',
