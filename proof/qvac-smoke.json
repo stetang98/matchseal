@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "verifiedAt": "2026-07-12T06:55:50.883Z",
+  "sdkVersion": "0.14.1",
+  "modelConstant": "QWEN3_600M_INST_Q4",
+  "timingMs": {
+    "load": 962.07,
+    "completion": 1932.17
+  },
+  "outputSha256": "f64fd6246832631d7118f87e039ad45c79e67b3d83745ce89a1c35e6f5fe9c3d",
+  "schemaValid": true,
+  "needsHumanReview": true,
+  "source": "qvac-local",
+  "retrievalCapability": "local-rule-search",
+  "cacheAssetConfirmed": true,
+  "closedCleanly": true,
+  "containsRawInputOutputOrPrompt": false
+}

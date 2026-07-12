@@ -1,0 +1,9 @@
+{
+  "sdkVersion": "0.14.1",
+  "modelConstant": "QWEN3_600M_INST_Q4",
+  "modelContextTokens": 4096,
+  "maxOutputTokens": 384,
+  "completionTimeoutMs": 45000,
+  "retrievalCapability": "local-rule-search",
+  "cachePolicy": "QVAC SDK-managed registry asset cache; model weights are retained on unload"
+}
