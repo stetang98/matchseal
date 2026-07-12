@@ -57,10 +57,12 @@ declare module 'hyperbee' {
     constructor(core: unknown, options?: { keyEncoding?: string; valueEncoding?: string })
     readonly core: { readonly length: number; update(): Promise<boolean> }
     ready(): Promise<void>
+    close(): Promise<void>
     get(key: string): Promise<Entry<T> | null>
     put(key: string, value: T): Promise<void>
     del(key: string): Promise<void>
     createReadStream(range?: ReadOptions): AsyncIterable<Entry<T>>
+    snapshot(): Hyperbee<T>
   }
 }
 
