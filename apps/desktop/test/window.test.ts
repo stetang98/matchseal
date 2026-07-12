@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { browserWindowOptions, developmentRendererUrl, installNavigationPolicy } from '../src/main/window.js'
+import {
+  browserWindowOptions,
+  developmentRendererUrl,
+  installNavigationPolicy,
+  installPermissionPolicy
+} from '../src/main/window.js'
 
 describe('desktop window policy', () => {
   it('pins the renderer privilege flags and preload path', () => {
@@ -16,19 +21,31 @@ describe('desktop window policy', () => {
   })
 
   it('denies navigation and every window.open request', () => {
-    let navigate: ((event: { preventDefault(): void }) => void) | undefined
+    const listeners = new Map<string, (event: { preventDefault(): void }, url: string) => void>()
     const contents = {
-      on: vi.fn((_name: string, listener: typeof navigate) => { navigate = listener }),
+      on: vi.fn((name: string, listener: (event: { preventDefault(): void }, url: string) => void) => { listeners.set(name, listener) }),
       setWindowOpenHandler: vi.fn()
     }
-    installNavigationPolicy(contents)
+    installNavigationPolicy(contents, 'http://127.0.0.1:5173/')
     const event = { preventDefault: vi.fn() }
 
-    navigate?.(event)
+    listeners.get('will-navigate')?.(event, 'https://example.com')
     const handler = contents.setWindowOpenHandler.mock.calls[0]?.[0] as (() => { action: string })
 
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(handler()).toEqual({ action: 'deny' })
+  })
+
+  it('denies permission checks and requests by default', () => {
+    const session = {
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn()
+    }
+
+    installPermissionPolicy(session)
+
+    expect(session.setPermissionRequestHandler.mock.calls[0]?.[0]()).toBe(false)
+    expect(session.setPermissionCheckHandler.mock.calls[0]?.[0]()).toBe(false)
   })
 
   it('accepts only a loopback development renderer origin', () => {

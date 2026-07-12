@@ -10,22 +10,32 @@ function harness() {
     removeHandler: vi.fn((channel: string) => handlers.delete(channel))
   }
   const destructionListeners: Array<() => void> = []
+  const mainFrame = { routingId: 1 }
   const sender = {
     id: 7,
+    mainFrame,
     isDestroyed: () => false,
     send: vi.fn(),
     once: vi.fn((_name: string, listener: () => void) => destructionListeners.push(listener))
   }
-  type MutableEvent = { sender: typeof sender }
-  const event: FakeEvent = { sender } as MutableEvent
-  return { handlers, ipcMain, event, sender, destructionListeners }
+  const event: FakeEvent = { sender, senderFrame: mainFrame }
+  return { handlers, ipcMain, event, sender, destructionListeners, mainFrame }
 }
 
-interface FakeEvent { readonly sender: { readonly id: number } }
+interface FakeEvent {
+  readonly sender: {
+    readonly id: number
+    readonly mainFrame: { readonly routingId: number }
+  }
+  readonly senderFrame: { readonly routingId: number } | null
+}
 
 function services() {
   return {
+    createProfile: vi.fn(async () => ({ role: 'referee' })),
+    getProfile: vi.fn(async () => ({ role: 'referee' })),
     createFixture: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
+    createRoleInvite: vi.fn(async () => ({ invite: 'invite-referee' })),
     joinFixture: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
     appendEvent: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
     getSnapshot: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
@@ -43,7 +53,7 @@ function services() {
 describe('main IPC', () => {
   it('registers only the fixed command allowlist', () => {
     const test = harness()
-    const unregister = registerMatchSealIpc(test.ipcMain, services())
+    const unregister = registerMatchSealIpc(test.ipcMain, test.sender as never, services())
 
     expect([...test.handlers.keys()].toSorted()).toEqual(Object.values(IPC_CHANNELS).filter((channel) => channel !== IPC_CHANNELS.event).toSorted())
     unregister()
@@ -57,7 +67,7 @@ describe('main IPC', () => {
   ])('blocks malformed payload before service call', async (payload) => {
     const test = harness()
     const api = services()
-    registerMatchSealIpc(test.ipcMain, api)
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
 
     const result = await test.handlers.get(IPC_CHANNELS.getSnapshot)?.(test.event, payload)
 
@@ -65,18 +75,35 @@ describe('main IPC', () => {
     expect(api.getSnapshot).not.toHaveBeenCalled()
   })
 
-  it('removes main subscribers when webContents is destroyed', async () => {
+  it('rejects subframes and other webContents before parsing payload', async () => {
+    const test = harness()
+    const api = services()
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+
+    const subframe = await test.handlers.get(IPC_CHANNELS.getSnapshot)?.({ sender: test.sender, senderFrame: { routingId: 9 } }, { fixtureId: 'fixture-1' })
+    const otherWindow = await test.handlers.get(IPC_CHANNELS.getSnapshot)?.({
+      sender: { ...test.sender, mainFrame: test.mainFrame },
+      senderFrame: test.mainFrame
+    }, { fixtureId: 'fixture-1' })
+
+    expect(subframe).toEqual({ ok: false, error: { code: 'ROOM_UNAVAILABLE', message: 'Room is unavailable.' } })
+    expect(otherWindow).toEqual({ ok: false, error: { code: 'ROOM_UNAVAILABLE', message: 'Room is unavailable.' } })
+    expect(api.getSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('removes main subscribers when webContents is destroyed and supports explicit release', async () => {
     const test = harness()
     const unsubscribe = vi.fn()
     const api = services()
     api.subscribe.mockReturnValue(unsubscribe)
-    registerMatchSealIpc(test.ipcMain, api)
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
 
     const response = await test.handlers.get(IPC_CHANNELS.subscribe)?.(test.event, {})
-    expect(response).toEqual({ ok: true, value: { subscribed: true } })
+    expect(response).toEqual({ ok: true, value: { subscriptionId: 'subscription-1' } })
     expect(test.destructionListeners).toHaveLength(1)
 
-    test.destructionListeners[0]?.()
+    const released = await test.handlers.get(IPC_CHANNELS.releaseSubscription)?.(test.event, { subscriptionId: 'subscription-1' })
+    expect(released).toEqual({ ok: true, value: { released: true } })
     test.destructionListeners[0]?.()
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
@@ -85,7 +112,7 @@ describe('main IPC', () => {
     const test = harness()
     const api = services()
     api.getSnapshot.mockRejectedValue(new Error('/Users/demo/model.gguf?token=private'))
-    registerMatchSealIpc(test.ipcMain, api)
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
 
     const response = await test.handlers.get(IPC_CHANNELS.getSnapshot)?.(test.event, { fixtureId: 'fixture-1' })
 

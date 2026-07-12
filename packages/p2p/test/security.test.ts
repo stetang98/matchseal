@@ -113,7 +113,9 @@ describe('room invitations', () => {
       nonce: 'nonce-3',
       role: 'organizer'
     })
-    const altered = `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`
+    const [payload, mac] = token.split('.')
+    const alteredMac = `${mac?.[0] === 'A' ? 'B' : 'A'}${mac?.slice(1)}`
+    const altered = `${payload}.${alteredMac}`
 
     try {
       openInvite(altered, {

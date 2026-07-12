@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  ACCEPT_REPORT_ACTION,
   canonicalBytes,
   computeContentRevisionHash,
   computeFixtureConfigurationHash,
@@ -118,6 +119,48 @@ function acceptance(side: 'home' | 'away', hash = reportHash, lamportTime = 12):
     signature: `signature-acceptance-${side}-${hash.slice(2, 6)}-${lamportTime}`,
     writerPublicKey,
     writerRole: role
+  })
+}
+
+function acceptanceWithEvidence(side: 'home' | 'away', hash = reportHash, lamportTime = 12): MatchEvent {
+  const accepted = acceptance(side, hash, lamportTime)
+  return matchEvent({
+    ...accepted,
+    payload: {
+      reportHash: hash,
+      approval: {
+        signer: side === 'home'
+          ? '0x1111111111111111111111111111111111111111'
+          : '0x2222222222222222222222222222222222222222',
+        captain: side,
+        signature: `0x${(side === 'home' ? 'ab' : 'cd').repeat(65)}`,
+        typedData: {
+          domain: {
+            name: 'MatchSeal MatchVault',
+            version: '1',
+            chainId: '11155111',
+            verifyingContract: '0x3333333333333333333333333333333333333333'
+          },
+          primaryType: 'MatchApproval',
+          types: {
+            MatchApproval: [
+              { name: 'fixtureId', type: 'bytes32' },
+              { name: 'reportHash', type: 'bytes32' },
+              { name: 'action', type: 'bytes32' },
+              { name: 'nonce', type: 'uint256' },
+              { name: 'deadline', type: 'uint256' }
+            ]
+          },
+          message: {
+            fixtureId: `0x${'11'.repeat(32)}`,
+            reportHash: hash,
+            action: ACCEPT_REPORT_ACTION,
+            nonce: '0',
+            deadline: '2000000000'
+          }
+        }
+      }
+    }
   })
 }
 
@@ -242,6 +285,39 @@ describe('fixture authorization and reductions', () => {
     ]
 
     expect(computeContentRevisionHash(fixture(), controls)).toBe(revision)
+  })
+
+  it('accepts backward-compatible captain approval evidence on report acceptances', () => {
+    const state = reduceFixture([
+      fixtureCreated(),
+      fullTime(),
+      proposal(reportHash, computeContentRevisionHash(fixture(), [fixtureCreated(), fullTime()])),
+      acceptanceWithEvidence('home'),
+      acceptanceWithEvidence('away', reportHash, 13)
+    ], emptyFixtureState(fixture()))
+
+    expect(state.reportAcceptances).toEqual({ home: reportHash, away: reportHash })
+    expect(deriveSettlementReadiness(state)).toEqual({ ready: true, reportHash })
+  })
+
+  it('rejects approval evidence whose typed-data report hash disagrees with the event', () => {
+    const accepted = acceptanceWithEvidence('home')
+    expect(() => MatchEventSchema.parse({
+      ...accepted,
+      payload: {
+        reportHash,
+        approval: {
+          ...(accepted.payload as Extract<typeof accepted.payload, { approval: unknown }>).approval,
+          typedData: {
+            ...(accepted.payload as Extract<typeof accepted.payload, { approval: { typedData: unknown } }>).approval.typedData,
+            message: {
+              ...(accepted.payload as Extract<typeof accepted.payload, { approval: { typedData: { message: unknown } } }>).approval.typedData.message,
+              reportHash: differentReportHash
+            }
+          }
+        }
+      }
+    })).toThrow(/report hash/i)
   })
 
   it('requires distinct configured keys for the two captain roles', () => {

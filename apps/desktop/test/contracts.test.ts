@@ -22,10 +22,28 @@ describe('IPC contracts', () => {
   it('rejects malformed nested event fields and unsafe bigint representations', () => {
     expect(() => parseIpcRequest('matchseal:append-event', {
       fixtureId: 'fixture-1',
-      event: { eventType: '__proto__' }
+      draft: { eventType: '__proto__' }
     })).toThrowError(expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }))
     expect(() => parseIpcRequest('matchseal:create-fixture', {
       fixtureId: 'fixture-1', homeTeamName: 'Home', awayTeamName: 'Away', refereeFeeUnits: 1n
+    })).toThrowError(expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }))
+  })
+
+  it('rejects oversized, deep, and uint256-overflow payloads before zod parsing', () => {
+    const deep: Record<string, unknown> = {}
+    let cursor = deep
+    for (let index = 0; index < 20; index += 1) {
+      const next: Record<string, unknown> = {}
+      cursor['next'] = next
+      cursor = next
+    }
+    expect(() => parseIpcRequest(IPC_CHANNELS.getSnapshot, deep)).toThrowError(expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }))
+    expect(() => parseIpcRequest(IPC_CHANNELS.acceptReport, {
+      fixtureId: 'fixture-1',
+      captain: 'home',
+      reportHash: `0x${'a'.repeat(64)}`,
+      nonce: (1n << 256n).toString(10),
+      deadline: '1'
     })).toThrowError(expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }))
   })
 
@@ -63,8 +81,23 @@ describe('IPC contracts', () => {
   })
 
   it.each([
-    [IPC_CHANNELS.createFixture, { fixtureId: 'fixture-1', homeTeamName: 'Home', awayTeamName: 'Away', refereeFeeUnits: '1' }],
+    [IPC_CHANNELS.createProfile, { role: 'referee' }],
+    [IPC_CHANNELS.getProfile, { role: 'referee' }],
+    [IPC_CHANNELS.createFixture, {
+      fixtureId: 'fixture-1',
+      homeTeamName: 'Home',
+      awayTeamName: 'Away',
+      refereeFeeUnits: '1',
+      refereeProfile: { role: 'referee', signingPublicKey: `0x${'1'.repeat(88)}` },
+      homeCaptainProfile: { role: 'homeCaptain', signingPublicKey: `0x${'2'.repeat(88)}` },
+      awayCaptainProfile: { role: 'awayCaptain', signingPublicKey: `0x${'3'.repeat(88)}` }
+    }],
+    [IPC_CHANNELS.createRoleInvite, { fixtureId: 'fixture-1', role: 'referee' }],
     [IPC_CHANNELS.joinFixture, { fixtureId: 'fixture-1', invite: 'invite', role: 'referee' }],
+    [IPC_CHANNELS.appendEvent, {
+      fixtureId: 'fixture-1',
+      draft: { eventType: 'goal', payload: { minute: 4, side: 'home', scorer: 'Player' } }
+    }],
     [IPC_CHANNELS.getSnapshot, { fixtureId: 'fixture-1' }],
     [IPC_CHANNELS.draftIncident, { fixtureId: 'fixture-1', note: 'note' }],
     [IPC_CHANNELS.proposeReport, { fixtureId: 'fixture-1', reportHash: `0x${'a'.repeat(64)}`, contentRevisionHash: `0x${'b'.repeat(64)}` }],
@@ -72,7 +105,8 @@ describe('IPC contracts', () => {
     [IPC_CHANNELS.fundFixture, { fixtureId: 'fixture-1' }],
     [IPC_CHANNELS.settleFixture, { fixtureId: 'fixture-1' }],
     [IPC_CHANNELS.exportProof, { fixtureId: 'fixture-1' }],
-    [IPC_CHANNELS.subscribe, {}]
+    [IPC_CHANNELS.subscribe, {}],
+    [IPC_CHANNELS.releaseSubscription, { subscriptionId: 'subscription-1' }]
   ] as const)('rejects unknown fields on %s', (channel, payload) => {
     expect(() => parseIpcRequest(channel, { ...payload, unexpected: true }))
       .toThrowError(expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }))

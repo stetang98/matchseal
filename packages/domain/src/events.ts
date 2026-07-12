@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ACCEPT_REPORT_ACTION } from './attestations.js'
 
 const NonEmptyStringSchema = z.string().min(1)
 // Sort fields use printable ASCII so code-unit and UTF-8 byte ordering agree.
@@ -6,6 +7,13 @@ const CanonicalAsciiIdentifierSchema = NonEmptyStringSchema.regex(/^[\x21-\x7E]+
 const NonNegativeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const MinuteSchema = z.number().int().min(0).max(130)
 const HashSchema = NonEmptyStringSchema
+const FixedHexHashSchema = z.string().regex(/^0x[0-9a-fA-F]{64}$/)
+const AddressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/)
+  .refine((value) => !/^0x0{40}$/i.test(value), 'Expected a nonzero address')
+const SignatureSchema = z.string().regex(/^0x[0-9a-fA-F]{130}$/)
+  .refine((value) => !/^0x0{130}$/i.test(value), 'Expected a nonzero signature')
+const DecimalUint256Schema = z.string().regex(/^(?:0|[1-9][0-9]{0,77})$/)
+  .refine((value) => BigInt(value) <= (1n << 256n) - 1n, 'Expected uint256 range')
 
 export const MatchRoleSchema = z.enum(['organizer', 'referee', 'homeCaptain', 'awayCaptain'])
 
@@ -75,6 +83,53 @@ const ReportHashPayloadSchema = z.object({
   reportHash: HashSchema
 }).strict()
 
+const ApprovalEvidenceSchema = z.object({
+  signer: AddressSchema,
+  captain: z.enum(['home', 'away']),
+  signature: SignatureSchema,
+  typedData: z.object({
+    domain: z.object({
+      name: z.literal('MatchSeal MatchVault'),
+      version: z.literal('1'),
+      chainId: DecimalUint256Schema,
+      verifyingContract: AddressSchema
+    }).strict(),
+    primaryType: z.literal('MatchApproval'),
+    types: z.object({
+      MatchApproval: z.tuple([
+        z.object({ name: z.literal('fixtureId'), type: z.literal('bytes32') }).strict(),
+        z.object({ name: z.literal('reportHash'), type: z.literal('bytes32') }).strict(),
+        z.object({ name: z.literal('action'), type: z.literal('bytes32') }).strict(),
+        z.object({ name: z.literal('nonce'), type: z.literal('uint256') }).strict(),
+        z.object({ name: z.literal('deadline'), type: z.literal('uint256') }).strict()
+      ]).readonly()
+    }).strict(),
+    message: z.object({
+      fixtureId: FixedHexHashSchema,
+      reportHash: FixedHexHashSchema,
+      action: z.literal(ACCEPT_REPORT_ACTION),
+      nonce: DecimalUint256Schema,
+      deadline: DecimalUint256Schema
+    }).strict()
+  }).strict()
+}).strict()
+
+const ReportAcceptancePayloadSchema = z.union([
+  ReportHashPayloadSchema,
+  z.object({
+    reportHash: FixedHexHashSchema,
+    approval: ApprovalEvidenceSchema
+  }).strict()
+]).superRefine((value, context) => {
+  if ('approval' in value && value.approval.typedData.message.reportHash.toLowerCase() !== value.reportHash.toLowerCase()) {
+    context.addIssue({
+      code: 'custom',
+      path: ['approval', 'typedData', 'message', 'reportHash'],
+      message: 'Approval evidence report hash must match the event report hash'
+    })
+  }
+})
+
 const ReportProposalPayloadSchema = z.object({
   reportHash: HashSchema,
   contentRevisionHash: HashSchema
@@ -119,7 +174,7 @@ export const MatchEventSchema = z.discriminatedUnion('eventType', [
   eventSchema('correction', CorrectionPayloadSchema),
   eventSchema('correctionRequest', CorrectionPayloadSchema),
   eventSchema('reportProposal', ReportProposalPayloadSchema),
-  eventSchema('reportAcceptance', ReportHashPayloadSchema),
+  eventSchema('reportAcceptance', ReportAcceptancePayloadSchema),
   eventSchema('reportDispute', DisputePayloadSchema),
   eventSchema('disputeResolution', z.object({ reasonHash: HashSchema, settlementApproved: z.boolean() }).strict()),
   eventSchema('settlementReceipt', z.object({ transactionHash: HashSchema }).strict())

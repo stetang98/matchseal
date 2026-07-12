@@ -8,6 +8,7 @@
   "include": [
     "src/**/*.ts",
     "*.ts",
+    "../../packages/wallet/src/**/*.ts",
     "../../packages/p2p/src/types.d.ts",
     "../../packages/qvac/src/qvac-sdk.d.ts"
   ]

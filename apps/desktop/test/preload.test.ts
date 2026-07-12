@@ -8,18 +8,23 @@ describe('preload API', () => {
     const api = createPreloadApi({ invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() })
 
     expect(Object.keys(api).toSorted()).toEqual([
-      'acceptReport', 'appendEvent', 'createFixture', 'draftIncident',
-      'exportProof', 'fundFixture', 'getSnapshot', 'joinFixture',
-      'proposeReport', 'settleFixture', 'subscribe'
+      'acceptReport', 'appendEvent', 'createFixture', 'createProfile',
+      'createRoleInvite', 'draftIncident', 'exportProof', 'fundFixture',
+      'getProfile', 'getSnapshot', 'joinFixture', 'proposeReport',
+      'settleFixture', 'subscribe'
     ])
     expect(api).not.toHaveProperty('invoke')
     expect(api).not.toHaveProperty('send')
   })
 
-  it('removes the exact subscription listener and does not leak on repetition', () => {
+  it('removes the exact subscription listener and does not leak on repetition', async () => {
     const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
     const bridge = {
-      invoke: vi.fn(),
+      invoke: vi.fn(async (channel: string) => {
+        if (channel === IPC_CHANNELS.subscribe) return { ok: true, value: { subscriptionId: 'subscription-1' } }
+        if (channel === IPC_CHANNELS.releaseSubscription) return { ok: true, value: { released: true } }
+        return { ok: true, value: null }
+      }),
       on: vi.fn((channel: string, listener: (...args: unknown[]) => void) => {
         const channelListeners = listeners.get(channel) ?? new Set()
         channelListeners.add(listener)
@@ -35,11 +40,13 @@ describe('preload API', () => {
     for (let index = 0; index < 3; index += 1) {
       const unsubscribe = api.subscribe(callback)
       expect(listeners.get(IPC_CHANNELS.event)?.size).toBe(1)
+      await Promise.resolve()
       unsubscribe()
       unsubscribe()
       expect(listeners.get(IPC_CHANNELS.event)?.size).toBe(0)
     }
     expect(bridge.removeListener).toHaveBeenCalledTimes(3)
+    expect(bridge.invoke).toHaveBeenCalledWith(IPC_CHANNELS.releaseSubscription, { subscriptionId: 'subscription-1' })
   })
 
   it('drops malformed and sensitive event payloads before renderer delivery', () => {
@@ -57,5 +64,18 @@ describe('preload API', () => {
 
     expect(callback).toHaveBeenCalledOnce()
     expect(JSON.stringify(callback.mock.calls)).not.toContain('blocked')
+  })
+
+  it('rejects transport failures with a frozen plain public error', async () => {
+    const api = createPreloadApi({
+      invoke: vi.fn(async () => { throw new Error('/Users/demo/private') }),
+      on: vi.fn(),
+      removeListener: vi.fn()
+    })
+
+    await expect(api.getSnapshot({ fixtureId: 'fixture-1' })).rejects.toEqual({
+      code: 'INTERNAL_ERROR',
+      message: 'The operation could not be completed.'
+    })
   })
 })
