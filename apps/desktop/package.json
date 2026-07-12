@@ -1,0 +1,27 @@
+{
+  "name": "@matchseal/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -b --pretty false",
+    "build": "electron-vite build"
+  },
+  "dependencies": {
+    "@matchseal/domain": "0.1.0",
+    "@matchseal/p2p": "0.1.0",
+    "@matchseal/proof": "0.1.0",
+    "@matchseal/qvac": "0.1.0",
+    "@matchseal/wallet": "0.1.0",
+    "@tetherto/wdk": "1.0.0-beta.14",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@swc/core": "1.15.43",
+    "electron": "43.1.0",
+    "electron-vite": "5.0.0",
+    "vite": "7.3.6"
+  }
+}

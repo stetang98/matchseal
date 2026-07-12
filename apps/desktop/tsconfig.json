@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "types": ["node", "vitest/globals", "electron-vite/node"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "*.ts",
+    "../../packages/p2p/src/types.d.ts",
+    "../../packages/qvac/src/qvac-sdk.d.ts"
+  ]
+}
