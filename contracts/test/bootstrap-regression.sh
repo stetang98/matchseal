@@ -73,12 +73,17 @@ if [[ "$failure_mode" == "git-status" && " \$* " == *" status "* ]]; then
   exit 43
 fi
 cleanup_target="\${@: -1}"
+cleanup_failure_marker="\${BASH_SOURCE[0]}.$failure_mode.failed"
 if [[ "$failure_mode" == "bootstrap-cleanup" \
-  && "\${cleanup_target##*/}" == .bootstrap.* ]]; then
+  && "\${cleanup_target##*/}" == .bootstrap.* \
+  && ! -e "\$cleanup_failure_marker" ]]; then
+  : >"\$cleanup_failure_marker"
   exit 44
 fi
 if [[ "$failure_mode" == "harness-cleanup" \
-  && "\${cleanup_target##*/}" == matchseal-bootstrap-test.* ]]; then
+  && "\${cleanup_target##*/}" == matchseal-bootstrap-test.* \
+  && ! -e "\$cleanup_failure_marker" ]]; then
+  : >"\$cleanup_failure_marker"
   exit 45
 fi
 exec "$real_command" "\$@"
@@ -106,11 +111,14 @@ assert_failure_without_success() {
 
 assert_harness_cleanup_failure_without_success() {
   local wrapper_dir="$1"
+  local probe_tmpdir="$wrapper_dir/tmp"
   local output
   local status
 
+  mkdir -p "$probe_tmpdir"
   set +e
   output="$(MATCHSEAL_REGRESSION_CLEANUP_PROBE_ONLY=1 \
+    TMPDIR="$probe_tmpdir" \
     PATH="$wrapper_dir:$PATH" "$contracts_dir/test/bootstrap-regression.sh" 2>&1)"
   status=$?
   set -e
@@ -118,6 +126,9 @@ assert_harness_cleanup_failure_without_success() {
   [[ $status -ne 0 ]] || fail "regression harness cleanup failure unexpectedly exited zero"
   [[ "$output" != *"cleanup probe success"* ]] \
     || fail "regression harness cleanup failure printed the success message"
+  [[ -z "$(find "$probe_tmpdir" -mindepth 1 -maxdepth 1 \
+    -type d -name 'matchseal-bootstrap-test.*' -print -quit)" ]] \
+    || fail "regression harness cleanup failure left temporary root residue"
   record_success \
     "bootstrap regression: harness cleanup failure exit=$status success_message=absent"
 }
