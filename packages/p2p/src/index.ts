@@ -24,12 +24,17 @@ export {
   type OpenedInvite
 } from './invite.js'
 export {
+  MatchRoomLocalAppendError,
   MatchRoom,
   MatchRoomConvergenceError,
   MatchRoomTimeoutError,
+  type AppendLocalEventOptions,
   type CreateRoomOptions,
   type InviteOptions,
   type JoinRoomOptions,
+  type LocalEventDraft,
+  type MatchRoomLocalAppendErrorCode,
   type RoomSnapshot
 } from './room.js'
+export { type WriterChainHead } from './view.js'
 export { createLocalP2PTestnet, type LocalP2PTestnet } from './testnet.js'

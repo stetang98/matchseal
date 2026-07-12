@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   FixtureSchema,
   MatchEventSchema,
+  MatchReportSchema,
   MatchRoleSchema,
   buildMatchReport,
   canonicalBytes,
@@ -97,19 +98,59 @@ export interface PeerAcknowledgment {
 export type MatchView = Hyperbee<unknown>
 
 export interface QuarantineRecord {
-  readonly eventId?: string
+  readonly eventId?: string | undefined
   readonly inputHash: string
   readonly reason: string
   readonly sourceWriterKey: string
 }
 
+export interface WriterChainHead {
+  readonly writerKey: string
+  readonly headEventHash: string
+  readonly maxLamportTime: number
+}
+
 export interface MaterializedState {
+  readonly version: 2
   readonly events: readonly MatchEvent[]
   readonly quarantine: readonly QuarantineRecord[]
   readonly quarantineReasons: Readonly<Record<string, number>>
   readonly report: ReturnType<typeof buildMatchReport> | null
   readonly reportHash: string | null
+  readonly writerChainHeads: readonly WriterChainHead[]
+  readonly maxLamportTime: number
 }
+
+const MatchEventIdSchema = MatchEventSchema.options[0].shape.eventId
+
+const QuarantineRecordSchema = z.object({
+  eventId: MatchEventIdSchema.optional(),
+  inputHash: HashSchema,
+  reason: z.string().min(1).max(128),
+  sourceWriterKey: WriterKeySchema
+}).strict()
+
+const WriterChainHeadSchema = z.object({
+  writerKey: WriterKeySchema,
+  headEventHash: z.string().regex(/^0x[0-9a-f]{64}$/),
+  maxLamportTime: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER)
+}).strict()
+
+const MaterializedStateSharedSchema = z.object({
+  events: z.array(MatchEventSchema),
+  quarantine: z.array(QuarantineRecordSchema),
+  quarantineReasons: z.record(z.string().min(1).max(128), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)),
+  report: MatchReportSchema.nullable(),
+  reportHash: z.string().regex(/^0x[0-9a-f]{64}$/).nullable()
+})
+
+const LegacyMaterializedStateSchema = MaterializedStateSharedSchema.strict()
+
+const MaterializedStateSchema = MaterializedStateSharedSchema.extend({
+  version: z.literal(2),
+  writerChainHeads: z.array(WriterChainHeadSchema),
+  maxLamportTime: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER)
+}).strict()
 
 function rolePublicKey(fixture: Fixture, role: MatchRole): string {
   switch (role) {
@@ -263,9 +304,45 @@ function compareQuarantine(left: QuarantineRecord, right: QuarantineRecord): num
     compareCanonicalText(left.eventId ?? '', right.eventId ?? '')
 }
 
-async function rebuildMaterializedState(view: MatchView): Promise<void> {
+function compareWriterChainHead(left: WriterChainHead, right: WriterChainHead): number {
+  return compareCanonicalText(left.writerKey, right.writerKey)
+}
+
+export function emptyMaterializedState(): MaterializedState {
+  return {
+    version: 2,
+    events: [],
+    quarantine: [],
+    quarantineReasons: {},
+    report: null,
+    reportHash: null,
+    writerChainHeads: [],
+    maxLamportTime: -1
+  }
+}
+
+export async function readMaterializedState(view: MatchView): Promise<MaterializedState | null> {
+  const snapshot = view.snapshot()
+  try {
+    await snapshot.ready()
+    const entry = await snapshot.get('meta/materialized')
+    if (entry !== null) {
+      const current = MaterializedStateSchema.safeParse(entry.value)
+      const legacy = LegacyMaterializedStateSchema.safeParse(entry.value)
+      if (!current.success && !legacy.success) throw new Error('MATERIALIZED_STATE_INVALID')
+    }
+
+    const canonical = await buildMaterializedState(snapshot)
+    if (entry !== null && canonical === null) throw new Error('MATERIALIZED_STATE_INVALID')
+    return canonical
+  } finally {
+    await snapshot.close()
+  }
+}
+
+async function buildMaterializedState(view: MatchView): Promise<MaterializedState | null> {
   const init = await initRecord(view)
-  if (init === null) return
+  if (init === null) return null
   const fixture = deserializeFixture(init.fixture)
   const admissions = new Map<string, AdmittedWriter>()
   for await (const entry of view.createReadStream({ gte: 'admission/', lt: 'admission0' })) {
@@ -333,16 +410,21 @@ async function rebuildMaterializedState(view: MatchView): Promise<void> {
   const ordered = canonicalizeEvents(unique.map(({ event }) => event))
   const sourceByHash = new Map(unique.map(({ event, sourceWriterKey }) => [hashEvent(event), sourceWriterKey]))
   const previousByWriter = new Map<string, string>()
+  const maxLamportByWriter = new Map<string, number>()
   const chained: MatchEvent[] = []
+  let maxLamportTime = -1
   for (const event of ordered) {
-    const sourceWriterKey = sourceByHash.get(hashEvent(event)) ?? ''
+    const eventHash = hashEvent(event)
+    const sourceWriterKey = sourceByHash.get(eventHash) ?? ''
     const expected = previousByWriter.get(sourceWriterKey) ?? null
     if (event.previousEventHash !== expected) {
       const record = quarantine(event, sourceWriterKey, 'PREVIOUS_HASH_MISMATCH')
       quarantinedByKey.set(quarantineKey(record), record)
       continue
     }
-    previousByWriter.set(sourceWriterKey, hashEvent(event))
+    previousByWriter.set(sourceWriterKey, eventHash)
+    maxLamportByWriter.set(sourceWriterKey, event.lamportTime)
+    if (event.lamportTime > maxLamportTime) maxLamportTime = event.lamportTime
     chained.push(event)
   }
 
@@ -361,11 +443,27 @@ async function rebuildMaterializedState(view: MatchView): Promise<void> {
   const quarantineReasons: Record<string, number> = {}
   for (const record of records) quarantineReasons[record.reason] = (quarantineReasons[record.reason] ?? 0) + 1
   const report = fixtureState.fullTimeEventId === null ? null : buildMatchReport(fixture, fixtureState.effectiveEvents)
-  await view.put('meta/materialized', {
+  const writerChainHeads = [...previousByWriter.entries()]
+    .map(([writerKey, headEventHash]) => ({
+      writerKey,
+      headEventHash,
+      maxLamportTime: maxLamportByWriter.get(writerKey) ?? -1
+    } satisfies WriterChainHead))
+    .sort(compareWriterChainHead)
+  return {
+    version: 2,
     events: accepted,
     quarantine: records,
     quarantineReasons,
     report,
-    reportHash: report === null ? null : computeReportHash(report)
-  } satisfies MaterializedState)
+    reportHash: report === null ? null : computeReportHash(report),
+    writerChainHeads,
+    maxLamportTime
+  } satisfies MaterializedState
+}
+
+async function rebuildMaterializedState(view: MatchView): Promise<void> {
+  const materialized = await buildMaterializedState(view)
+  if (materialized === null) return
+  await view.put('meta/materialized', materialized)
 }

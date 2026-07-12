@@ -38,13 +38,16 @@ import {
 import {
   applyRoomCommands,
   deserializeFixture,
+  emptyMaterializedState,
   openMatchView,
+  readMaterializedState,
   serializeFixture,
   type AdmittedWriter,
   type MatchView,
   type MaterializedState,
   type PeerAcknowledgment,
   type QuarantineRecord,
+  type WriterChainHead
 } from './view.js'
 import { digestUnknown, isBoundedJson } from './safe.js'
 import { RecoveringSerialQueue } from './queue.js'
@@ -52,6 +55,25 @@ import { RecoveringSerialQueue } from './queue.js'
 const RoleOrder: readonly MatchRole[] = ['organizer', 'referee', 'homeCaptain', 'awayCaptain']
 const MetadataFilename = '.matchseal-room.json'
 const JoinMetadataFilename = '.matchseal-join.json'
+const DefaultLocalAppendTimeoutMs = 5_000
+const MaxLocalAppendTimeoutMs = 60_000
+const FinalLocalAppendObservationTimeoutMs = 1_000
+
+class LocalAppendObservationTimeout extends Error {}
+
+async function withinLocalAppendBudget<T>(operation: Promise<T>, budgetMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new LocalAppendObservationTimeout()), budgetMs)
+      })
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 interface HostMetadata {
   readonly version: 1
@@ -96,7 +118,13 @@ export interface CreateRoomOptions {
   readonly testHooks?: {
     readonly afterMetadata?: () => void | Promise<void>
     readonly afterInitialize?: () => void | Promise<void>
-    readonly beforeReconnect?: () => void | Promise<void>
+    readonly beforeReconnect?: (context: { readonly base: Autobase<unknown, MatchView> }) => void | Promise<void>
+    readonly localAppendNow?: () => number
+    readonly localAppendSleep?: (durationMs: number) => void | Promise<void>
+    readonly observeLocalAppendSnapshot?: (
+      snapshot: RoomSnapshot,
+      context: { readonly event: MatchEvent; readonly sample: number }
+    ) => RoomSnapshot | Promise<RoomSnapshot>
   }
 }
 
@@ -122,6 +150,8 @@ export interface RoomSnapshot {
   readonly quarantine: readonly QuarantineRecord[]
   readonly report: MatchReport | null
   readonly reportHash: string | null
+  readonly writerChainHeads: readonly WriterChainHead[]
+  readonly maxLamportTime: number
   readonly peerAcknowledgments: readonly PeerAcknowledgment[]
   readonly peerAckCount: number
   readonly converged: boolean
@@ -132,6 +162,16 @@ type EventDraft = MatchEvent extends infer Event
     ? Omit<Event, 'fixtureId' | 'signature' | 'writerPublicKey' | 'writerRole'>
     : never
   : never
+
+export type LocalEventDraft = MatchEvent extends infer Event
+  ? Event extends MatchEvent
+    ? Omit<Event, 'fixtureId' | 'signature' | 'writerPublicKey' | 'writerRole' | 'lamportTime' | 'previousEventHash'>
+    : never
+  : never
+
+export interface AppendLocalEventOptions {
+  readonly timeoutMs?: number
+}
 
 export interface ConvergenceExpectation {
   readonly convergenceHash?: string
@@ -152,6 +192,31 @@ export class MatchRoomConvergenceError extends Error {
   constructor() { super('PEER_ACK_THRESHOLD_TOO_LOW'); this.name = 'MatchRoomConvergenceError' }
 }
 
+export type MatchRoomLocalAppendErrorCode =
+  | 'LOCAL_APPEND_CONFLICT'
+  | 'LOCAL_APPEND_INVALID_TIMEOUT'
+  | 'LOCAL_APPEND_LAMPORT_EXHAUSTED'
+  | 'LOCAL_APPEND_MISSING'
+  | 'LOCAL_APPEND_QUARANTINED'
+  | 'LOCAL_APPEND_TIMEOUT'
+
+export class MatchRoomLocalAppendError extends Error {
+  readonly code: MatchRoomLocalAppendErrorCode
+  readonly eventId: string
+  readonly reason?: string
+
+  constructor(
+    code: MatchRoomLocalAppendErrorCode,
+    options: { readonly eventId: string; readonly reason?: string }
+  ) {
+    super(code)
+    this.name = 'MatchRoomLocalAppendError'
+    this.code = code
+    this.eventId = options.eventId
+    if (options.reason !== undefined) this.reason = options.reason
+  }
+}
+
 export class MatchRoom {
   readonly #store: Corestore
   readonly #base: Autobase<unknown, MatchView>
@@ -163,11 +228,13 @@ export class MatchRoom {
   readonly #bootstrap: readonly string[]
   readonly #joinPeers: readonly string[]
   readonly #swarmIdentity: Buffer
+  readonly #testHooks: CreateRoomOptions['testHooks']
   #swarm: Hyperswarm | null = null
   #closed = false
   #networkError: Error | null = null
   #pendingAdmission: AdmissionRequest | null
   readonly #admissionQueue = new RecoveringSerialQueue()
+  readonly #localAppendQueue = new RecoveringSerialQueue()
   #closePromise: Promise<void> | null = null
 
   private constructor(options: {
@@ -181,6 +248,7 @@ export class MatchRoom {
     pendingAdmission: AdmissionRequest | null
     fixtureId: string
     swarmIdentity: Buffer
+    testHooks?: CreateRoomOptions['testHooks']
   }) {
     this.#store = options.store
     this.#base = options.base
@@ -193,6 +261,7 @@ export class MatchRoom {
     this.#pendingAdmission = options.pendingAdmission
     this.#fixtureId = options.fixtureId
     this.#swarmIdentity = options.swarmIdentity
+    this.#testHooks = options.testHooks
   }
 
   static async create(options: CreateRoomOptions): Promise<MatchRoom> {
@@ -250,7 +319,8 @@ export class MatchRoom {
         joinPeers: [],
         pendingAdmission: null,
         fixtureId: options.fixture.fixtureId,
-        swarmIdentity: Buffer.from(metadata.swarmIdentity, 'base64url')
+        swarmIdentity: Buffer.from(metadata.swarmIdentity, 'base64url'),
+        testHooks: options.testHooks
       })
       if ((await base.view.get('meta/init')) === null) {
         await base.append({
@@ -264,7 +334,7 @@ export class MatchRoom {
         }, 5_000)
       }
       await options.testHooks?.afterInitialize?.()
-      await options.testHooks?.beforeReconnect?.()
+      await options.testHooks?.beforeReconnect?.({ base })
       await room.reconnect()
       return room
     } catch (error) {
@@ -359,9 +429,14 @@ export class MatchRoom {
   }
 
   async snapshot(): Promise<RoomSnapshot> {
+    return this.#snapshot()
+  }
+
+  async #snapshot(options: { readonly refresh?: boolean; readonly acknowledgeLocalWriter?: boolean } = {}): Promise<RoomSnapshot> {
     this.#assertOpen()
-    await refreshBaseView(this.#base)
+    if (options.refresh !== false) await refreshBaseView(this.#base)
     let snapshot = await this.#readSnapshot()
+    if (options.acknowledgeLocalWriter === false) return snapshot
     const localWriter = snapshot.admittedWriters.find(({ writerKey }) => writerKey === snapshot.writerId)
     const localAck = snapshot.peerAcknowledgments.find(({ writerKey }) => writerKey === snapshot.writerId)
     if (localWriter !== undefined && localAck === undefined) {
@@ -381,10 +456,7 @@ export class MatchRoom {
       const entry = await this.#base.view.get(`admission/${role}`)
       if (entry !== null) admittedWriters.push(entry.value as AdmittedWriter)
     }
-    const materializedEntry = await this.#base.view.get('meta/materialized')
-    const materialized: MaterializedState = materializedEntry === null
-      ? { events: [], quarantine: [], quarantineReasons: {}, report: null, reportHash: null }
-      : materializedEntry.value as MaterializedState
+    const materialized: MaterializedState = (await readMaterializedState(this.#base.view)) ?? emptyMaterializedState()
     const convergenceHash = createHash('sha256').update(canonicalBytes({
       admittedWriters,
       events: materialized.events,
@@ -417,6 +489,8 @@ export class MatchRoom {
       quarantine: materialized.quarantine,
       report: materialized.report,
       reportHash: materialized.reportHash,
+      writerChainHeads: materialized.writerChainHeads,
+      maxLamportTime: materialized.maxLamportTime,
       peerAcknowledgments,
       peerAckCount,
       converged: distinctWriterCount >= 2 && peerAckCount >= 2 && peerAckCount >= distinctWriterCount
@@ -431,6 +505,30 @@ export class MatchRoom {
       writerPublicKey: this.signingPublicKey,
       writerRole: this.role
     } as Omit<MatchEvent, 'signature'>, this.#signingIdentity)
+  }
+
+  async appendLocalEvent(draft: LocalEventDraft, options: AppendLocalEventOptions = {}): Promise<MatchEvent> {
+    this.#assertOpen()
+    const timeoutMs = options.timeoutMs ?? DefaultLocalAppendTimeoutMs
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MaxLocalAppendTimeoutMs) {
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_INVALID_TIMEOUT', {
+        eventId: draft.eventId,
+        reason: 'INVALID_TIMEOUT'
+      })
+    }
+    return this.#localAppendQueue.enqueue(async () => {
+      const context = await this.#deriveLocalAppendContext()
+      if (context.maxLamportTime === Number.MAX_SAFE_INTEGER) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_LAMPORT_EXHAUSTED', { eventId: draft.eventId })
+      }
+      const event = this.sign({
+        ...draft,
+        lamportTime: context.maxLamportTime + 1,
+        previousEventHash: context.previousEventHash
+      } as EventDraft)
+      await this.append(event)
+      return this.#waitForAcceptedLocalEvent(event, timeoutMs)
+    })
   }
 
   eventHash(event: MatchEvent): string {
@@ -580,6 +678,96 @@ export class MatchRoom {
   #assertOpen(): void {
     if (this.#closed) throw new Error('ROOM_CLOSED')
     if (this.#networkError !== null) throw new Error('P2P_NETWORK_ERROR', { cause: this.#networkError })
+  }
+
+  async #deriveLocalAppendContext(): Promise<{ previousEventHash: string | null; maxLamportTime: number }> {
+    const snapshot = await this.#snapshot({ acknowledgeLocalWriter: false })
+    const writerChain = snapshot.writerChainHeads.find(({ writerKey }) => writerKey === snapshot.writerId)
+    return {
+      previousEventHash: writerChain?.headEventHash ?? null,
+      maxLamportTime: snapshot.maxLamportTime
+    }
+  }
+
+  async #waitForAcceptedLocalEvent(event: MatchEvent, timeoutMs: number): Promise<MatchEvent> {
+    const now = this.#testHooks?.localAppendNow ?? Date.now
+    const sleep = this.#testHooks?.localAppendSleep ?? ((durationMs: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, durationMs)))
+    const deadline = now() + timeoutMs
+    const eventHash = this.eventHash(event)
+    const inputHash = digestUnknown(event)
+    let stableHash: string | null = null
+    let stableSamples = 0
+    let sample = 0
+
+    const observe = async (budgetMs: number): Promise<MatchEvent | null> => {
+      const currentSample = ++sample
+      const snapshot = await withinLocalAppendBudget((async () => {
+        const observed = await this.#snapshot({ acknowledgeLocalWriter: false })
+        return this.#testHooks?.observeLocalAppendSnapshot === undefined
+          ? observed
+          : this.#testHooks.observeLocalAppendSnapshot(observed, { event, sample: currentSample })
+      })(), budgetMs)
+      const accepted = snapshot.events.find((candidate) => this.eventHash(candidate) === eventHash)
+      if (accepted !== undefined) return accepted
+      const quarantineRecord = snapshot.quarantine.find((record) => record.inputHash === inputHash)
+      if (quarantineRecord !== undefined) {
+        if (quarantineRecord.reason === 'DUPLICATE_EVENT_ID_CONFLICT') {
+          throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+            eventId: event.eventId,
+            reason: quarantineRecord.reason
+          })
+        }
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_QUARANTINED', {
+          eventId: event.eventId,
+          reason: quarantineRecord.reason
+        })
+      }
+      const conflictingAccepted = snapshot.events.find((candidate) =>
+        candidate.eventId === event.eventId && this.eventHash(candidate) !== eventHash
+      )
+      if (conflictingAccepted !== undefined || snapshot.quarantine.some((record) =>
+        record.eventId === event.eventId && record.reason === 'DUPLICATE_EVENT_ID_CONFLICT'
+      )) {
+        throw new MatchRoomLocalAppendError('LOCAL_APPEND_CONFLICT', {
+          eventId: event.eventId,
+          reason: 'DUPLICATE_EVENT_ID_CONFLICT'
+        })
+      }
+      if (stableHash === snapshot.convergenceHash) stableSamples += 1
+      else {
+        stableHash = snapshot.convergenceHash
+        stableSamples = 1
+      }
+      return null
+    }
+
+    while (now() < deadline) {
+      const remaining = deadline - now()
+      if (remaining <= 0) break
+      try {
+        const accepted = await observe(Math.max(1, remaining))
+        if (accepted !== null) return accepted
+      } catch (error) {
+        if (!(error instanceof LocalAppendObservationTimeout)) throw error
+        break
+      }
+      const sleepRemaining = deadline - now()
+      if (sleepRemaining <= 0) break
+      await sleep(Math.min(50, sleepRemaining))
+    }
+
+    const beforeFinal = deadline - now()
+    if (beforeFinal > 0) await sleep(beforeFinal)
+    try {
+      const accepted = await observe(FinalLocalAppendObservationTimeoutMs)
+      if (accepted !== null) return accepted
+    } catch (error) {
+      if (!(error instanceof LocalAppendObservationTimeout)) throw error
+      throw new MatchRoomLocalAppendError('LOCAL_APPEND_TIMEOUT', { eventId: event.eventId })
+    }
+    if (stableSamples >= 3) throw new MatchRoomLocalAppendError('LOCAL_APPEND_MISSING', { eventId: event.eventId })
+    throw new MatchRoomLocalAppendError('LOCAL_APPEND_TIMEOUT', { eventId: event.eventId })
   }
 
 }
