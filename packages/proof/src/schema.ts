@@ -9,11 +9,57 @@ const AddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/)
   .refine((address) => !/^0x0{40}$/i.test(address), 'Expected a nonzero address')
 const SafeIdentifierSchema = z.string().min(1).max(200).regex(/^[\x20-\x7E]+$/)
 const SafeReasonSchema = z.string().min(1).max(500).regex(/^[\x20-\x7E]+$/)
-const UrlSchema = z.url().refine((url) => {
-  const parsed = new URL(url)
-  return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-    parsed.username === '' && parsed.password === ''
-}, 'Expected an HTTP(S) URL without credentials')
+
+const UnsafeUrlCharacterPattern = /[\u0000-\u001F\u007F%\\]/
+const SensitivePathSegmentPattern = /^(?:api[_ .-]?key|token|access[_ .-]?token|auth|credential|password|passwd|private[_ .-]?key|secret|seed|mnemonic)$/i
+
+function structurallySafeUrl(value: string): URL | undefined {
+  if (UnsafeUrlCharacterPattern.test(value)) return undefined
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return undefined
+    if (parsed.search !== '' || parsed.hash !== '' || parsed.port !== '') return undefined
+    if (parsed.href !== value) return undefined
+    if (parsed.pathname.split('/').some((segment) => SensitivePathSegmentPattern.test(segment))) return undefined
+    return parsed
+  } catch {
+    return undefined
+  }
+}
+
+const RepositoryUrlSchema = z.string().refine((value) => {
+  const parsed = structurallySafeUrl(value)
+  if (parsed === undefined || parsed.hostname !== 'github.com') return false
+  const segments = parsed.pathname.split('/').filter(Boolean)
+  return segments.length === 2 &&
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(segments[0] ?? '') &&
+    /^(?!\.)(?!.*\.git$)[A-Za-z0-9._-]{1,100}$/.test(segments[1] ?? '')
+}, 'Expected a canonical GitHub repository URL')
+
+const DemoVideoUrlSchema = z.string().refine((value) => {
+  const parsed = structurallySafeUrl(value)
+  if (parsed === undefined || parsed.hostname !== 'youtu.be') return false
+  return /^\/[A-Za-z0-9_-]{11}$/.test(parsed.pathname)
+}, 'Expected a canonical youtu.be video URL')
+
+function isAmbiguousOrPrivateHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase()
+  if (!/^[a-z0-9.-]+$/.test(normalized) || normalized.includes('xn--')) return true
+  if (normalized === 'localhost' || normalized.endsWith('.localhost') || normalized.endsWith('.local')) return true
+  if (/^\d+(?:\.\d+){3}$/.test(normalized)) {
+    const octets = normalized.split('.').map(Number)
+    const [first, second] = octets
+    return octets.some((octet) => octet < 0 || octet > 255) || first === 0 || first === 10 ||
+      first === 127 || (first === 169 && second === 254) || (first === 172 && second! >= 16 && second! <= 31) ||
+      (first === 192 && second === 168) || first! >= 224
+  }
+  return normalized.includes(':') || !normalized.includes('.')
+}
+
+const EvidenceSiteUrlSchema = z.string().refine((value) => {
+  const parsed = structurallySafeUrl(value)
+  return parsed !== undefined && !isAmbiguousOrPrivateHost(parsed.hostname.replace(/^\[|\]$/g, ''))
+}, 'Expected a canonical public HTTPS evidence-site URL')
 
 const PendingClaimSchema = z.object({ status: z.literal('pending') }).strict()
 const UnavailableClaimSchema = z.object({
@@ -111,24 +157,58 @@ export const MatchVaultDeploymentSchema = z.discriminatedUnion('status', [
     contractAddress: AddressSchema,
     runtimeCodeHash: HexHashSchema,
     deploymentTxHash: HexHashSchema,
-    tokenAddress: AddressSchema.optional()
+    tokenAddress: AddressSchema,
+    verifiedAt: DateTimeSchema,
+    verificationEvidence: SafeReasonSchema
   }).strict()
 ])
 
 export const ReceiptEvidenceSchema = z.object({
   kind: z.enum(['deployment', 'transaction']),
+  purpose: z.enum(['deployment', 'settlement']),
   verificationStatus: z.enum(['pending', 'verified', 'failed', 'unavailable']),
-  chainId: z.number().int().refine((chainId) => chainId === SEPOLIA_CHAIN_ID, 'Expected Sepolia chain ID'),
+  transactionStatus: z.enum(['pending', 'success', 'reverted']),
+  chainId: z.number().int().positive().safe(),
   txHash: HexHashSchema,
   expectedContractAddress: AddressSchema,
+  expectedTokenAddress: AddressSchema.optional(),
   runtimeCodeHash: HexHashSchema
-}).strict()
+}).strict().superRefine((receipt, context) => {
+  if (receipt.verificationStatus === 'verified' && receipt.transactionStatus !== 'success') {
+    context.addIssue({
+      code: 'custom',
+      path: ['transactionStatus'],
+      message: 'Verified receipt requires a successful transaction'
+    })
+  }
+  const isDeploymentKind = receipt.kind === 'deployment'
+  const isDeploymentPurpose = receipt.purpose === 'deployment'
+  if (isDeploymentKind !== isDeploymentPurpose || (isDeploymentKind && receipt.expectedTokenAddress === undefined)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['purpose'],
+      message: 'Deployment receipt requires deployment kind, purpose, and expected token address'
+    })
+  }
+})
+
+function linkEvidenceSchema(urlSchema: z.ZodType<string>) {
+  return z.discriminatedUnion('status', [
+    PendingClaimSchema,
+    UnavailableClaimSchema,
+    FailedClaimSchema,
+    z.object({
+      status: z.literal('verified'),
+      url: urlSchema,
+      checkedAt: DateTimeSchema
+    }).strict()
+  ])
+}
 
 export const PublicLinksSchema = z.object({
-  repository: UrlSchema.optional(),
-  demoVideo: UrlSchema.optional(),
-  proofSite: UrlSchema.optional(),
-  explorer: UrlSchema.optional()
+  repository: linkEvidenceSchema(RepositoryUrlSchema).optional(),
+  demoVideo: linkEvidenceSchema(DemoVideoUrlSchema).optional(),
+  evidenceSite: linkEvidenceSchema(EvidenceSiteUrlSchema).optional()
 }).strict()
 
 export const ProofSummarySchema = z.object({
@@ -163,14 +243,77 @@ type ProofManifestCandidate = z.infer<typeof ProofManifestBaseSchema>
 
 export interface ProofSummary extends z.infer<typeof ProofSummarySchema> {}
 
-export function summarizeProof(manifest: Pick<ProofManifestCandidate, 'qvac' | 'pears' | 'matchVault' | 'receipts'>): ProofSummary {
+type ProofClaims = Pick<ProofManifestCandidate, 'qvac' | 'pears' | 'matchVault' | 'receipts'>
+
+function receiptKey(receipt: z.infer<typeof ReceiptEvidenceSchema>): string {
+  return `${receipt.chainId}:${receipt.txHash.toLowerCase()}`
+}
+
+function addClaimIssues(manifest: ProofClaims, context: z.RefinementCtx): void {
+  const seen = new Set<string>()
+  manifest.receipts.forEach((receipt, index) => {
+    const key = receiptKey(receipt)
+    if (seen.has(key)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['receipts', index, 'txHash'],
+        message: 'Duplicate receipt identity for chain and transaction hash'
+      })
+    }
+    seen.add(key)
+  })
+
+  if (manifest.matchVault.status !== 'verified') return
+  const deployment = manifest.matchVault
+  const matches = manifest.receipts.filter((receipt) =>
+    receipt.chainId === deployment.chainId &&
+    receipt.txHash.toLowerCase() === deployment.deploymentTxHash.toLowerCase() &&
+    receipt.expectedContractAddress.toLowerCase() === deployment.contractAddress.toLowerCase() &&
+    receipt.expectedTokenAddress?.toLowerCase() === deployment.tokenAddress.toLowerCase() &&
+    receipt.runtimeCodeHash.toLowerCase() === deployment.runtimeCodeHash.toLowerCase() &&
+    receipt.kind === 'deployment' &&
+    receipt.purpose === 'deployment' &&
+    receipt.verificationStatus === 'verified' &&
+    receipt.transactionStatus === 'success'
+  )
+  if (matches.length !== 1) {
+    context.addIssue({
+      code: 'custom',
+      path: ['matchVault'],
+      message: 'Verified MatchVault deployment requires exactly one matching successful verified deployment receipt'
+    })
+  }
+}
+
+const ProofClaimsSchema = z.object({
+  qvac: QvacEvidenceSchema,
+  pears: PearsEvidenceSchema,
+  matchVault: MatchVaultDeploymentSchema,
+  receipts: z.array(ReceiptEvidenceSchema)
+}).superRefine(addClaimIssues)
+
+function hasVerifiedDeploymentReceipt(manifest: ProofClaims): boolean {
+  if (manifest.matchVault.status !== 'verified') return false
+  const deployment = manifest.matchVault
+  return manifest.receipts.filter((receipt) =>
+    receipt.chainId === deployment.chainId &&
+    receipt.txHash.toLowerCase() === deployment.deploymentTxHash.toLowerCase() &&
+    receipt.expectedContractAddress.toLowerCase() === deployment.contractAddress.toLowerCase() &&
+    receipt.expectedTokenAddress?.toLowerCase() === deployment.tokenAddress.toLowerCase() &&
+    receipt.runtimeCodeHash.toLowerCase() === deployment.runtimeCodeHash.toLowerCase() &&
+    receipt.kind === 'deployment' && receipt.purpose === 'deployment' &&
+    receipt.verificationStatus === 'verified' && receipt.transactionStatus === 'success'
+  ).length === 1
+}
+
+function deriveProofSummary(manifest: ProofClaims): ProofSummary {
   const counts = { verified: 0, failed: 0, pending: 0, unavailable: 0 }
   for (const receipt of manifest.receipts) counts[receipt.verificationStatus] += 1
 
   const liveProof = {
     qvac: manifest.qvac.status === 'verified',
     pears: manifest.pears.status === 'verified',
-    sepoliaDeployment: manifest.matchVault.status === 'verified'
+    sepoliaDeployment: hasVerifiedDeploymentReceipt(manifest)
   }
   const liveCount = Object.values(liveProof).filter(Boolean).length
   const allReceiptsVerified = manifest.receipts.length > 0 && counts.verified === manifest.receipts.length
@@ -194,8 +337,13 @@ export function summarizeProof(manifest: Pick<ProofManifestCandidate, 'qvac' | '
   }
 }
 
+export function summarizeProof(manifest: unknown): ProofSummary {
+  return deriveProofSummary(ProofClaimsSchema.parse(manifest))
+}
+
 export const ProofManifestSchema = ProofManifestBaseSchema.superRefine((manifest, context) => {
-  const expected = summarizeProof(manifest)
+  addClaimIssues(manifest, context)
+  const expected = deriveProofSummary(manifest)
   if (JSON.stringify(manifest.summary) !== JSON.stringify(expected)) {
     context.addIssue({
       code: 'custom',

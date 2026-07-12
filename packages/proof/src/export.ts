@@ -25,7 +25,8 @@ function projectDeployment(value: unknown): UnknownRecord {
   const input = record(value)
   if (input['status'] === 'verified') {
     return pick(input, [
-      'status', 'chainId', 'contractAddress', 'runtimeCodeHash', 'deploymentTxHash', 'tokenAddress'
+      'status', 'chainId', 'contractAddress', 'runtimeCodeHash', 'deploymentTxHash', 'tokenAddress',
+      'verifiedAt', 'verificationEvidence'
     ])
   }
   if (input['status'] === 'failed' || input['status'] === 'unavailable') {
@@ -57,8 +58,13 @@ function projectTests(value: unknown): UnknownRecord {
 
 function projectReceipt(value: unknown): UnknownRecord {
   return pick(value, [
-    'kind', 'verificationStatus', 'chainId', 'txHash', 'expectedContractAddress', 'runtimeCodeHash'
+    'kind', 'purpose', 'verificationStatus', 'transactionStatus', 'chainId', 'txHash',
+    'expectedContractAddress', 'expectedTokenAddress', 'runtimeCodeHash'
   ])
+}
+
+function projectLink(value: unknown): UnknownRecord {
+  return projectStatusEvidence(value, ['url', 'checkedAt'])
 }
 
 function projectSummary(value: unknown): UnknownRecord {
@@ -105,7 +111,11 @@ export function exportPublicProof(input: unknown): ProofManifest {
     ]),
     matchVault: projectDeployment(source['matchVault']),
     receipts,
-    publicLinks: pick(source['publicLinks'], ['repository', 'demoVideo', 'proofSite', 'explorer']),
+    publicLinks: Object.fromEntries(
+      ['repository', 'demoVideo', 'evidenceSite']
+        .filter((key) => key in record(source['publicLinks']))
+        .map((key) => [key, projectLink(record(source['publicLinks'])[key])])
+    ),
     summary: projectSummary(source['summary'])
   }
 

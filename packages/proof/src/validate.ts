@@ -1,4 +1,10 @@
-import { isAddress, keccak256, type Address, type Hex } from 'viem'
+import {
+  TransactionReceiptNotFoundError,
+  isAddress,
+  keccak256,
+  type Address,
+  type Hex
+} from 'viem'
 import { SEPOLIA_CHAIN_ID, type ReceiptEvidence } from './schema.js'
 
 export interface ReceiptClientReceipt {
@@ -46,6 +52,17 @@ function addressesEqual(left: string | null, right: string): boolean {
   return left !== null && left.toLowerCase() === right.toLowerCase()
 }
 
+function isReceiptNotFoundError(error: unknown): boolean {
+  const visited = new Set<unknown>()
+  let current = error
+  while (typeof current === 'object' && current !== null && !visited.has(current)) {
+    if (current instanceof TransactionReceiptNotFoundError) return true
+    visited.add(current)
+    current = 'cause' in current ? current.cause : undefined
+  }
+  return false
+}
+
 export async function validateReceiptEvidence(
   client: ReceiptClient,
   evidence: ReceiptEvidence
@@ -61,6 +78,8 @@ export async function validateReceiptEvidence(
   }
   if (verificationStatus === 'unavailable') return failure('UNAVAILABLE_EVIDENCE')
   if (verificationStatus !== 'verified') return failure('FAILED_EVIDENCE')
+  if (evidence.transactionStatus === 'pending') return failure('PENDING_EVIDENCE')
+  if (evidence.transactionStatus !== 'success') return failure('FAILED_EVIDENCE')
   if (!RuntimeCodeHashPattern.test(evidence.runtimeCodeHash)) return failure('CODE_HASH_MISMATCH')
 
   try {
@@ -71,6 +90,7 @@ export async function validateReceiptEvidence(
     if (receipt.blockNumber === null) return failure('PENDING_RECEIPT')
     if (receipt.status !== 'success') return failure('REVERTED_RECEIPT')
 
+    if (evidence.kind === 'deployment' && receipt.to !== null) return failure('WRONG_CONTRACT')
     const receiptAddress = evidence.kind === 'deployment' ? receipt.contractAddress : receipt.to
     if (!addressesEqual(receiptAddress, evidence.expectedContractAddress)) return failure('WRONG_CONTRACT')
 
@@ -80,7 +100,7 @@ export async function validateReceiptEvidence(
       return failure('CODE_HASH_MISMATCH')
     }
     return { verified: true, reason: 'VERIFIED' }
-  } catch {
-    return failure('CLIENT_ERROR')
+  } catch (error) {
+    return failure(isReceiptNotFoundError(error) ? 'RECEIPT_NOT_FOUND' : 'CLIENT_ERROR')
   }
 }
