@@ -136,8 +136,9 @@ This project was created during the hackathon. It uses the third-party packages 
 
 Final demo production and review materials:
 
-- [Demo production guide v6](ops/demo-production-guide_v6.md)
-- [Reviewer handoff v4](docs/REVIEWER_HANDOFF_v4.md)
-- [DoraHacks submission draft v4](ops/submission-draft_v4.md)
+- [Unlisted MatchSeal demo](https://youtu.be/ULjb_mxjO8g)
+- [Demo production and publication guide v7](ops/demo-production-guide_v7.md)
+- [Final reviewer handoff v5](docs/REVIEWER_HANDOFF_v5.md)
+- [DoraHacks submission draft v5](ops/submission-draft_v5.md)
 
 Entrant: Ste Tang · GitHub [stetang98](https://github.com/stetang98) · X [@Stetang3438](https://x.com/Stetang3438)
