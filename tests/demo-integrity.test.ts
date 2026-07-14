@@ -11,6 +11,7 @@ import {
   createProcessRegistry,
   createVerifiedDirectorySnapshot,
   cueTiming,
+  formatTrackedCommandError,
   hashDirectoryTree,
   runTrackedCommand,
   sha256File,
@@ -187,6 +188,22 @@ describe('demo artifact integrity', () => {
       ['-e', 'process.stdout.write("tracked-output")']
     )).resolves.toBe('tracked-output')
     expect(registry.size).toBe(0)
+  })
+
+  test('preserves tracked command diagnostics for render failures', async () => {
+    const registry = createProcessRegistry()
+    try {
+      await expect(runTrackedCommand(
+        registry,
+        process.execPath,
+        ['-e', "console.error('render-diagnostic-detail'); process.exit(9)"]
+      )).rejects.toSatisfy((error) => {
+        expect(formatTrackedCommandError('ffmpeg', error)).toMatch(/render-diagnostic-detail/)
+        return true
+      })
+    } finally {
+      await registry.terminateAll()
+    }
   })
 
   test('releases a tracked command that fails to spawn', async () => {

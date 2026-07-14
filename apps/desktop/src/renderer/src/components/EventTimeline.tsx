@@ -1,6 +1,7 @@
-import { AlertTriangle, Check, ChevronDown, Circle, Flag, Goal, RotateCcw, ShieldAlert, UserRoundX } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Circle, CircleDollarSign, Flag, Goal, RotateCcw, ShieldAlert, UserRoundX } from 'lucide-react'
 
 import type { WorkspaceSnapshot } from '../../../shared/contracts.js'
+import { groupedUnits } from '../format.js'
 
 const iconFor = (type: string, receiptVerified: boolean) => {
   if (type === 'goal') return Goal
@@ -57,24 +58,63 @@ function eventText(event: WorkspaceSnapshot['events'][number], receiptVerified: 
 }
 
 export function EventTimeline({ workspace }: { readonly workspace: WorkspaceSnapshot }) {
+  const fullTimeEvent = workspace.events.find((event) =>
+    event.eventId === workspace.canonical.fullTimeEventId && event.eventType === 'fullTime'
+  )
+  const matchStatus = workspace.canonical.fullTimeEventId !== null
+    ? 'Full time'
+    : workspace.canonical.kickoffEventId !== null ? 'Live' : 'Pre-match'
   return (
     <section className="timeline-panel" aria-labelledby="timeline-heading">
+      <header className="fixture-strip">
+        <div className="fixture-team fixture-team-home">
+          <span>Home</span>
+          <b>{workspace.fixture.homeTeamName}</b>
+          <strong>{workspace.canonical.score.home}</strong>
+        </div>
+        <div className="fixture-score-state">
+          <b>{matchStatus}</b>
+          <span>{fullTimeEvent === undefined ? '--' : eventMinute(fullTimeEvent.payload)}</span>
+        </div>
+        <div className="fixture-team fixture-team-away">
+          <span>Away</span>
+          <b>{workspace.fixture.awayTeamName}</b>
+          <strong>{workspace.canonical.score.away}</strong>
+        </div>
+        <div className="fixture-escrow">
+          <span><CircleDollarSign aria-hidden="true" size={15} /> Referee fee target</span>
+          <b>{groupedUnits(workspace.fixture.refereeFeeUnits)}</b>
+          <small>
+            <span className={workspace.canonical.funded ? 'funding-funded' : 'funding-required'}>
+              {workspace.canonical.funded ? 'Escrow funded' : 'Funding required'}
+            </span>
+            <span>Open-mint demo token units</span>
+          </small>
+        </div>
+      </header>
       <div className="section-heading compact-heading timeline-heading">
         <div><p className="eyebrow">Canonical chronology</p><h2 id="timeline-heading">Event timeline</h2></div>
-        <span>{workspace.events.length} events</span>
+        <span className="event-count">{workspace.events.length} events</span>
+      </div>
+      <div className="timeline-columns" aria-hidden="true">
+        <span>Seq</span><span>Event</span><span>Match time</span><span>Evidence / receipt</span>
       </div>
       <div className="timeline-list">
         {workspace.events.length === 0 ? (
           <div className="empty-state">No canonical events</div>
-        ) : workspace.events.map((event) => {
+        ) : workspace.events.map((event, index) => {
           const receiptVerified = settlementReceiptIsVerified(event, workspace)
           const Icon = iconFor(event.eventType, receiptVerified)
           return (
             <article className={`event-card ${receiptVerified ? 'event-card-verified' : ''}`} key={event.eventId}>
+              <span className="event-sequence">{index + 1}</span>
               <div className={`event-icon event-${event.eventType}`}><Icon aria-hidden="true" size={17} /></div>
               <div className="event-body">
-                <div className="event-title"><b>{eventText(event, receiptVerified)}</b><time>{eventMinute(event.payload)}</time></div>
+                <div className="event-title"><b>{eventText(event, receiptVerified)}</b></div>
                 <span>{event.writerRole} · Lamport {event.lamportTime}</span>
+              </div>
+              <time className="event-minute">{eventMinute(event.payload)}</time>
+              <div className="event-evidence">
                 <details>
                   <summary><ChevronDown aria-hidden="true" size={14} /> Evidence</summary>
                   <code>{event.eventId}</code>

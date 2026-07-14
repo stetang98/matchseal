@@ -855,7 +855,7 @@ describe('proof manifest truthfulness', () => {
     expect(parsed.receipts).toHaveLength(1)
     expect(parsed.summary.status).toBe('partial')
     expect(parsed.summary.verifiedReceipts).toBe(1)
-    expect(parsed.publicCommit.status).toBe('pending')
+    expect(parsed.publicCommit.status).toBe('verified')
     expect(parsed.qvac.status).toBe('verified')
     expect(parsed.pears.status).toBe('verified')
     expect(parsed.matchVault.status).toBe('verified')

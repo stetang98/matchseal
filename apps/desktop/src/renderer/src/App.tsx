@@ -1,4 +1,4 @@
-import { Activity, List, SlidersHorizontal } from 'lucide-react'
+import { Activity, CheckCircle2, CircleDot, List, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import type { WorkspaceSnapshot } from '../../shared/contracts.js'
@@ -55,6 +55,37 @@ export function App({
     { id: 'timeline', label: 'Timeline', icon: <List aria-hidden="true" size={16} /> },
     { id: 'actions', label: 'Actions', icon: <SlidersHorizontal aria-hidden="true" size={16} /> }
   ]
+  const consoleSections: ReadonlyArray<{ readonly id: Panel; readonly label: string; readonly icon: React.ReactNode }> = [
+    { id: 'summary', label: 'Summary', icon: <Activity aria-hidden="true" size={17} /> },
+    { id: 'timeline', label: 'Event timeline', icon: <List aria-hidden="true" size={17} /> },
+    { id: 'actions', label: 'Report & settlement', icon: <SlidersHorizontal aria-hidden="true" size={17} /> }
+  ]
+  const captainApprovals = Number(workspace.canonical.reportAcceptances.home !== null) + Number(workspace.canonical.reportAcceptances.away !== null)
+  const workflowSteps = [
+    {
+      label: 'Record',
+      detail: workspace.canonical.fullTimeEventId === null ? 'Match in progress' : 'Match completed',
+      complete: workspace.canonical.fullTimeEventId !== null
+    },
+    {
+      label: 'Reach consensus',
+      detail: `${captainApprovals} of 2 approvals`,
+      complete: captainApprovals === 2 && workspace.canonical.unresolvedDisputes.length === 0
+    },
+    {
+      label: 'Settle',
+      detail: 'Settle referee fee',
+      complete: workspace.canonical.settlement !== null && workspace.proof.settlementReceiptVerified
+    }
+  ] as const
+  const selectConsoleSection = (panel: Panel) => {
+    setActivePanel(panel)
+    if (window.matchMedia?.('(min-width: 761px) and (max-width: 1000px)').matches) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(`panel-${panel}`)?.scrollIntoView({ block: 'start' })
+      })
+    }
+  }
   const moveTab = (event: React.KeyboardEvent<HTMLButtonElement>, current: Panel) => {
     const currentIndex = panelOrder.indexOf(current)
     const nextIndex = event.key === 'ArrowRight' ? (currentIndex + 1) % panelOrder.length
@@ -72,6 +103,16 @@ export function App({
     <div className="app-shell" data-provenance={provenance}>
       {provenance === 'synthetic' && <div className="demo-banner">DEMO DATA - NOT CHAIN PROOF</div>}
       <UtilityBar workspace={workspace} onExport={() => void exportProof()} exportDisabled={state.busy} />
+      <div className="workflow-progress" aria-label="Settlement progress">
+        {workflowSteps.map((step) => (
+          <div className="workflow-step" data-state={step.complete ? 'complete' : 'pending'} key={step.label}>
+            <span className="workflow-step-icon">
+              {step.complete ? <CheckCircle2 aria-hidden="true" size={22} /> : <CircleDot aria-hidden="true" size={22} />}
+            </span>
+            <span><b>{step.label}</b><small>{step.detail}</small></span>
+          </div>
+        ))}
+      </div>
       <nav className="mobile-tabs" role="tablist" aria-label="Match workspace">
         {tabs.map((tab) => <button
           key={tab.id}
@@ -89,6 +130,19 @@ export function App({
       {exportNotice !== null && <div className="export-notice" role="status">{exportNotice}</div>}
       <main className="workspace-grid" aria-label="Official match workspace">
         <div id="panel-summary" className={`workspace-panel panel-summary ${activePanel === 'summary' ? 'panel-active' : ''}`} role="tabpanel" aria-label="Summary">
+          <nav className="console-nav" aria-label="Console sections">
+            {consoleSections.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                aria-current={activePanel === section.id ? 'page' : undefined}
+                onClick={() => selectConsoleSection(section.id)}
+              >
+                {section.icon}
+                <span>{section.label}</span>
+              </button>
+            ))}
+          </nav>
           <MatchSummary workspace={workspace} />
         </div>
         <div id="panel-timeline" className={`workspace-panel panel-timeline ${activePanel === 'timeline' ? 'panel-active' : ''}`} role="tabpanel" aria-label="Timeline">

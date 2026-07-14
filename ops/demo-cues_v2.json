@@ -2,7 +2,7 @@
   {
     "id": "problem",
     "scene": "cover",
-    "speech": "Grassroots football still runs on notebooks and chat threads. MatchSeal gives every official the same signed record, even when the connection is weak.",
+    "speech": "Grassroots football still runs on notebooks and chat threads. Match Seal gives every official the same signed record, even when the connection is weak.",
     "caption": "Grassroots football still runs on notebooks and chat threads.\nMatchSeal gives every official the same signed record."
   },
   {
@@ -20,7 +20,7 @@
   {
     "id": "pears",
     "scene": "console-timeline",
-    "speech": "Pears and Holepunch replace a central MatchSeal server. Authorized peers append to an Auto-base log, while Hyperbee materializes a shared view.",
+    "speech": "Pears and Holepunch replace a central Match Seal server. Authorized peers append to an Auto-base log, while Hyperbee materializes a shared view.",
     "caption": "Pears + Holepunch replace a central MatchSeal server.\nAutobase log; Hyperbee shared view."
   },
   {
@@ -32,8 +32,8 @@
   {
     "id": "referee-events",
     "scene": "console-referee",
-    "speech": "The referee records goals, cards, corrections, incidents, and full time. Role permissions and chained writer history are validated before acceptance.",
-    "caption": "Referee events are role-checked and writer-chained\nbefore entering the canonical record."
+    "speech": "The referee records goals, cards, corrections, incidents, and full time. Access permissions and the chained event history are validated before acceptance.",
+    "caption": "Referee events pass access and chained-history checks\nbefore entering the canonical record."
   },
   {
     "id": "qvac",
@@ -50,7 +50,7 @@
   {
     "id": "human-review",
     "scene": "console-settlement-review",
-    "speech": "Before any financial action, MatchSeal shows the network, vault, recipient, asset, amount, and maximum fee. Nothing broadcasts without human confirmation.",
+    "speech": "Before any financial action, Match Seal shows the network, vault, recipient, asset, amount, and maximum fee. Nothing broadcasts without human confirmation.",
     "caption": "Network, vault, recipient, asset, amount, and max fee\nare shown before human confirmation."
   },
   {
@@ -68,8 +68,8 @@
   {
     "id": "receipts",
     "scene": "evidence-receipts-detail",
-    "speech": "Eight transactions succeeded and were checked through two distinct R P C hosts. The contract and settlement transaction remain open for inspection.",
-    "caption": "8 successful transactions, checked through 2 distinct RPC hosts.\nContract and settlement remain publicly inspectable."
+    "speech": "A total of eight transactions succeeded and were checked through two distinct R P C hosts. The contract and settlement transaction remain open for inspection.",
+    "caption": "A total of 8 transactions succeeded across 2 RPC hosts.\nContract and settlement remain publicly inspectable."
   },
   {
     "id": "test-token",
@@ -86,7 +86,7 @@
   {
     "id": "honest-boundary",
     "scene": "evidence-partial",
-    "speech": "Its overall status remains partial because the peer sample and earlier Sepolia run use different report hashes. MatchSeal does not overstate report-bound settlement.",
+    "speech": "Its overall status remains partial because the peer sample and earlier Sepolia run use different report hashes. Match Seal does not overstate report-bound settlement.",
     "caption": "Status stays PARTIAL: P2P and Sepolia report hashes differ.\nNo report-bound settlement is overstated."
   },
   {
@@ -98,7 +98,7 @@
   {
     "id": "close",
     "scene": "outro",
-    "speech": "MatchSeal. Sign the match. Settle the people.",
+    "speech": "Match Seal. Sign the match. Settle the people.",
     "caption": "MatchSeal\nSign the match. Settle the people."
   }
 ]

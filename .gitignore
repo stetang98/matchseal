@@ -1,8 +1,12 @@
 # Controller state
 .superpowers/sdd/
 
+# macOS metadata
+**/.DS_Store
+
 # Node and TypeScript output
 node_modules/
+**/.venv/
 dist/
 out/
 build/
@@ -50,6 +54,7 @@ recordings/
 artifacts/demo/work-*/
 artifacts/demo/qc-*/
 artifacts/demo/whisper-*/
+artifacts/demo/voice-auditions-*/
 artifacts/demo/*.wav
 artifacts/demo/*.webm
 artifacts/demo/*.mp4

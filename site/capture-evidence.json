@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "consoleCapture": {
     "status": "verified",
-    "fileName": "matchseal-console-v1.png",
-    "reviewedSha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "fileName": "matchseal-console-v2.png",
+    "reviewedSha256": "40bb2e3d6101daccc07c465c3ae8a65e1b1851de35a830032f1ec58fd6a64ae7",
     "review": {
       "method": "manual-visual-qa",
-      "reviewedAt": "2026-07-13T14:27:05.000Z",
+      "reviewedAt": "2026-07-14T13:41:18.000Z",
       "reviewedBy": "Ste Tang (@Stetang3438)"
     },
     "source": {
       "kind": "synthetic-renderer-fixture-playwright",
-      "capturedAt": "2026-07-13T01:51:12.000Z"
+      "capturedAt": "2026-07-14T13:34:26.000Z"
     }
   }
 }

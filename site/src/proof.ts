@@ -2,7 +2,7 @@ import type { ProofManifest } from '@matchseal/proof'
 
 export type SiteProofManifest = ProofManifest
 
-export const VERIFIED_CONSOLE_CAPTURE_BASENAME = 'matchseal-console-v1.png'
+export const VERIFIED_CONSOLE_CAPTURE_BASENAME = 'matchseal-console-v2.png'
 
 export type ConsoleCaptureEvidence =
   | { status: 'pending' }

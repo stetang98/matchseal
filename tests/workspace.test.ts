@@ -69,6 +69,27 @@ describe('workspace contract', () => {
     expect(testConfig.include).toEqual(['tests/**/*.ts', 'vitest.config.ts'])
   })
 
+  it('invalidates the workspace fingerprint when the locked TTS project changes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'matchseal-fingerprint-'))
+    temporaryRepositories.push(directory)
+    const projectPath = join(directory, 'ops', 'tts', 'pyproject.toml')
+    await mkdir(dirname(projectPath), { recursive: true })
+    await writeFile(projectPath, '[project]\nname = "voice-a"\n')
+    execFileSync('git', ['init', '--quiet'], { cwd: directory })
+    execFileSync('git', ['add', '.'], { cwd: directory })
+
+    const fingerprint = () => {
+      const script = `import { computeWorkspaceFingerprint } from ${JSON.stringify(new URL('../scripts/evidence-sources.mjs', import.meta.url).href)}; console.log(await computeWorkspaceFingerprint(process.argv[1]))`
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, directory], { encoding: 'utf8' })
+      expect(result.status, result.stderr).toBe(0)
+      return result.stdout.trim()
+    }
+    const before = fingerprint()
+    await writeFile(projectPath, '[project]\nname = "voice-b"\n')
+
+    expect(fingerprint()).not.toBe(before)
+  })
+
   it('reports prefixed secrets, invite-key assignments, and real credentials in marked fixture files', async () => {
     const apiKeyName = ['QVAC', 'API', 'KEY'].join('_')
     const privateKeyName = ['MATCHSEAL', 'PRIVATE', 'KEY'].join('_')

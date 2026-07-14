@@ -71,6 +71,38 @@ describe('MatchSeal official console', () => {
     expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveFocus()
   })
 
+  it('presents the match as a staged settlement console', async () => {
+    const user = userEvent.setup()
+    const { bridge } = fixtureBridge()
+    render(<App bridge={bridge} initialWorkspace={fixtureSnapshot()} />)
+
+    expect(await screen.findByRole('navigation', { name: 'Console sections' })).toBeVisible()
+    expect(screen.getByText('Record', { selector: '.workflow-step b' })).toBeVisible()
+    expect(screen.getByText('Reach consensus', { selector: '.workflow-step b' })).toBeVisible()
+    expect(screen.getByText('Settle', { selector: '.workflow-step b' })).toBeVisible()
+    expect(screen.getByText('Settle referee fee')).toBeVisible()
+    expect(screen.getByText('Funding required')).toBeVisible()
+    expect(screen.getByText('Open-mint demo token units')).toBeVisible()
+    expect(screen.queryByText(/USDT units secured/i)).not.toBeInTheDocument()
+
+    const settlement = screen.getByRole('button', { name: 'Report & settlement' })
+    await user.click(settlement)
+    expect(settlement).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('uses the recorded full-time minute for extra-time fixtures', async () => {
+    const base = fixtureSnapshot()
+    const snapshot = fixtureSnapshot({
+      events: base.events.map((event) => event.eventType === 'fullTime'
+        ? { ...event, payload: { minute: 120 } }
+        : event)
+    })
+    const { bridge } = fixtureBridge(snapshot)
+    render(<App bridge={bridge} initialWorkspace={snapshot} />)
+
+    expect(await screen.findByText("120'", { selector: '.fixture-score-state span' })).toBeVisible()
+  })
+
   it('invalidates an open financial review when canonical capabilities change', async () => {
     const base = fixtureSnapshot()
     const ready = fixtureSnapshot({

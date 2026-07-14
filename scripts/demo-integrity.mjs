@@ -236,6 +236,11 @@ export function createProcessRegistry() {
   }
 }
 
+export function formatTrackedCommandError(command, error) {
+  const detail = error instanceof Error ? error.message : String(error)
+  return `${command} failed: ${detail}`
+}
+
 export function runTrackedCommand(registry, command, args, options = {}) {
   const child = registry.track(spawn(command, args, {
     cwd: options.cwd,

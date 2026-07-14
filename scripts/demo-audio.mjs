@@ -10,6 +10,14 @@ import {
   sha256File
 } from './demo-integrity.mjs'
 import { buildCueTimeline, renderSrt, validateDemoCues } from './demo-timeline.mjs'
+import {
+  buildCanonicalMlxSpec,
+  buildMlxSynthesisCommand,
+  buildMlxSynthesisRequest,
+  formatDemoCommandError,
+  parseMlxSynthesisSummary,
+  resolveDemoTtsConfig
+} from './demo-tts.mjs'
 
 const projectRoot = resolve(import.meta.dirname, '..')
 const version = process.env.MATCHSEAL_DEMO_VERSION ?? 'v1'
@@ -24,8 +32,9 @@ const timelinePath = join(artifactDir, `matchseal-demo-timeline-${version}.json`
 const qcPath = join(artifactDir, `matchseal-demo-audio-qc-${version}.json`)
 const testProofPath = join(projectRoot, 'proof', 'test-run.json')
 const siteDistDir = join(projectRoot, 'site', 'dist')
-const voice = process.env.MATCHSEAL_DEMO_VOICE ?? 'Matilda (Premium)'
-const speakingRate = Number(process.env.MATCHSEAL_DEMO_RATE ?? '172')
+const ttsProjectPath = join(projectRoot, 'ops', 'tts', 'pyproject.toml')
+const ttsLockPath = join(projectRoot, 'ops', 'tts', 'uv.lock')
+const ttsConfig = resolveDemoTtsConfig()
 
 const childProcesses = createProcessRegistry()
 
@@ -37,8 +46,7 @@ async function run(command, args, options = {}) {
       stdio: options.stdio ?? ['ignore', 'pipe', 'pipe']
     })
   } catch (error) {
-    const stderr = error?.stderr?.toString().trim()
-    throw new Error(`${command} failed${stderr === undefined || stderr.length === 0 ? '' : `: ${stderr}`}`)
+    throw new Error(formatDemoCommandError(command, error), { cause: error })
   }
 }
 
@@ -82,14 +90,12 @@ for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
 }
 
 try {
-  if (!Number.isInteger(speakingRate) || speakingRate < 130 || speakingRate > 210) {
-    throw new Error('MATCHSEAL_DEMO_RATE must be an integer from 130 to 210 words per minute.')
-  }
-
   await run('ffmpeg', ['-version'])
   await run('ffprobe', ['-version'])
-  const voices = await run('say', ['-v', '?'])
-  if (!voices.includes(voice)) throw new Error(`macOS voice "${voice}" is not installed.`)
+  await run('uv', ['--version'])
+  for (const path of [ttsProjectPath, ttsLockPath]) {
+    if (!existsSync(path)) throw new Error(`Required demo TTS input is missing: ${path}`)
+  }
 
   const cues = validateDemoCues(JSON.parse(readFileSync(cuesPath, 'utf8')))
   const workspaceFingerprint = await computeWorkspaceFingerprint(projectRoot)
@@ -104,16 +110,32 @@ try {
   rmSync(workDir, { recursive: true, force: true })
   mkdirSync(workDir, { recursive: true })
 
+const rawAudioDir = join(workDir, 'mlx-raw')
+const ttsRequestPath = join(workDir, 'mlx-request.json')
+const ttsSpecPath = join(workDir, 'mlx-spec.json')
+const ttsRequest = buildMlxSynthesisRequest(cues, rawAudioDir, ttsConfig)
+writeAtomic(ttsRequestPath, `${JSON.stringify(ttsRequest, null, 2)}\n`)
+writeAtomic(ttsSpecPath, `${JSON.stringify(buildCanonicalMlxSpec(ttsRequest), null, 2)}\n`)
+const synthesis = buildMlxSynthesisCommand(
+  join(projectRoot, 'scripts', 'demo-tts-mlx.py'),
+  ttsRequestPath,
+  ttsConfig
+)
+const synthesisSummary = parseMlxSynthesisSummary(
+  await run(synthesis.command, synthesis.args),
+  ttsRequest
+)
+
 const normalizedCuePaths = []
 const durations = []
 for (const [index, cue] of cues.entries()) {
   const prefix = String(index + 1).padStart(2, '0')
-  const sourcePath = join(workDir, `${prefix}-${cue.id}.aiff`)
+  const sourcePath = join(rawAudioDir, ttsRequest.cues[index].outputFile)
   const normalizedPath = join(workDir, `${prefix}-${cue.id}.wav`)
-  await run('say', ['-v', voice, '-r', String(speakingRate), '-o', sourcePath, cue.speech])
+  if (!existsSync(sourcePath)) throw new Error(`MLX TTS did not generate cue ${cue.id}.`)
   await run('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath,
-    '-af', 'highpass=f=75,lowpass=f=15000,loudnorm=I=-18:TP=-2:LRA=9',
+    '-af', `${ttsConfig.tempo === 1 ? '' : `atempo=${ttsConfig.tempo},`}highpass=f=75,lowpass=f=15000,loudnorm=I=-18:TP=-2:LRA=9`,
     '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', normalizedPath
   ])
   normalizedCuePaths.push(normalizedPath)
@@ -156,11 +178,14 @@ if (Math.abs(measuredNarrationSeconds - timeline.durationSeconds) > 0.08) {
 }
 
 writeAtomic(subtitlePath, renderSrt(timeline))
-writeAtomic(timelinePath, `${JSON.stringify({ ...timeline, voice, speakingRate, workspaceFingerprint }, null, 2)}\n`)
+writeAtomic(timelinePath, `${JSON.stringify({ ...timeline, tts: ttsConfig, workspaceFingerprint }, null, 2)}\n`)
 const inputBindings = {
   cues: await sha256File(cuesPath),
   testProof: await sha256File(testProofPath),
-  siteDistTree: siteDistTree.digest
+  siteDistTree: siteDistTree.digest,
+  ttsSpec: await sha256File(ttsSpecPath),
+  ttsProject: await sha256File(ttsProjectPath),
+  ttsLock: await sha256File(ttsLockPath)
 }
 const outputBindings = {
   narration: await sha256File(narrationPath),
@@ -169,13 +194,13 @@ const outputBindings = {
 }
 writeAtomic(qcPath, `${JSON.stringify({
   version,
-  voice,
-  speakingRate,
+  tts: ttsConfig,
   workspaceFingerprint,
   siteDistTree,
   inputBindings,
   outputBindings,
   cueCount: cues.length,
+  generation: synthesisSummary.generated,
   measuredCueSeconds: durations,
   measuredNarrationSeconds,
   hardLimitSeconds: 180,
@@ -187,8 +212,7 @@ console.log(JSON.stringify({
   subtitlePath,
   timelinePath,
   durationSeconds: measuredNarrationSeconds,
-  voice,
-  speakingRate
+  tts: ttsConfig
 }, null, 2))
 } finally {
   for (const [signal, handler] of signalHandlers) process.off(signal, handler)

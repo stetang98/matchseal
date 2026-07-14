@@ -6,8 +6,13 @@ import { resolve } from 'node:path'
 const artifactDir = resolve(import.meta.dirname, '../../../artifacts/desktop-ui')
 const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
 const viewports = [
+  { name: '1440x1024', width: 1440, height: 1024 },
   { name: '1440x900', width: 1440, height: 900 },
   { name: '1280x720', width: 1280, height: 720 },
+  { name: '960x720', width: 960, height: 720 },
+  { name: '820x600', width: 820, height: 600 },
+  { name: '780x600', width: 780, height: 600 },
+  { name: '761x600', width: 761, height: 600 },
   { name: '390x844', width: 390, height: 844 },
   { name: '360x800', width: 360, height: 800 }
 ] as const
@@ -24,9 +29,21 @@ for (const viewport of viewports) {
     if (viewport.width <= 760) await page.getByRole('tab', { name: 'Actions' }).click()
     await expect(page.getByText('1 of 2 captain approvals')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (viewport.width > 760) {
+      expect(await page.locator('#panel-timeline').evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+    }
     await page.screenshot({ path: resolve(artifactDir, `matchseal-console-${viewport.name}-fixture.png`), fullPage: true })
   })
 }
+
+test('intermediate desktop navigation brings settlement controls into view', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 600 })
+  await page.goto('/?role=organizer')
+
+  await page.getByRole('button', { name: 'Report & settlement' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Settlement workspace' })).toBeInViewport()
+})
 
 test('shows exact settlement review and never upgrades synthetic proof', async ({ page }) => {
   await page.goto('/?role=organizer&settle=ready')

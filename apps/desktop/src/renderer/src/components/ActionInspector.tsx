@@ -1,4 +1,4 @@
-import { AlertOctagon, BadgeCheck, CircleDollarSign, FileCheck2, RotateCcw, ShieldAlert } from 'lucide-react'
+import { AlertOctagon, BadgeCheck, CheckCircle2, CircleDollarSign, Clock3, FileCheck2, RotateCcw, ShieldAlert, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import type { CommandName, EventDraft, IncidentDraft, WorkspaceSnapshot } from '../../../shared/contracts.js'
@@ -153,6 +153,15 @@ export function ActionInspector({
   }
   const localCaptain = workspace.fixture.localRole === 'homeCaptain' ? 'home' : workspace.fixture.localRole === 'awayCaptain' ? 'away' : null
   const disputed = workspace.canonical.unresolvedDisputes.length > 0
+  const signatureStates = [
+    { label: 'Home captain', signed: workspace.canonical.reportAcceptances.home !== null },
+    { label: 'Away captain', signed: workspace.canonical.reportAcceptances.away !== null },
+    { label: 'Referee report', signed: workspace.canonical.proposedReportHash !== null }
+  ] as const
+  const settlementCapability = workspace.capabilities.commands.settleFixture
+  const settlementGuardrail = settlementCapability.allowed
+    ? null
+    : (disabledLabels[settlementCapability.reason] ?? settlementCapability.reason)
 
   const reportState = useMemo(() => {
     if (disputed) return `Disputed by ${workspace.canonical.unresolvedDisputes[0]?.raisedBy ?? 'unknown'} captain`
@@ -173,8 +182,24 @@ export function ActionInspector({
 
   return (
     <section className="actions-panel" aria-labelledby="actions-heading">
-      <div className="section-heading compact-heading"><p className="eyebrow">Role workspace</p><h2 id="actions-heading">Actions</h2></div>
-      <div className={`report-state ${disputed ? 'report-state-danger' : ''}`}><FileCheck2 aria-hidden="true" size={18} /><div><b>Official report</b><span>{reportState}</span></div></div>
+      <div className="section-heading compact-heading"><p className="eyebrow">Settlement</p><h2 id="actions-heading">Settlement workspace</h2></div>
+      <div className={`report-state ${disputed ? 'report-state-danger' : ''}`}>
+        <FileCheck2 aria-hidden="true" size={18} />
+        <div><b>Official report</b><span>{reportState}</span></div>
+        <progress aria-label="Captain approval progress" max={2} value={approvals}>{approvals} of 2</progress>
+      </div>
+      <div className="signature-status" aria-label="Signature status">
+        <p className="eyebrow">Signature status</p>
+        {signatureStates.map((signature) => (
+          <div key={signature.label}>
+            <span><UserRound aria-hidden="true" size={15} /> {signature.label}</span>
+            <b data-state={signature.signed ? 'signed' : 'pending'}>
+              {signature.signed ? <CheckCircle2 aria-hidden="true" size={14} /> : <Clock3 aria-hidden="true" size={14} />}
+              {signature.signed ? 'Signed' : 'Pending'}
+            </b>
+          </div>
+        ))}
+      </div>
       <details className="report-evidence">
         <summary>Compare report evidence</summary>
         <dl>
@@ -187,6 +212,12 @@ export function ActionInspector({
           <p className="inline-error">The proposal is stale and cannot be approved.</p>
         )}
       </details>
+      {workspace.fixture.localRole === 'organizer' && settlementGuardrail !== null && (
+        <div className="settlement-guardrail" role="status">
+          <AlertOctagon aria-hidden="true" size={17} />
+          <div><b>Settlement guardrails</b><span>{settlementGuardrail}</span></div>
+        </div>
+      )}
       {reviewNotice !== null && <p className="review-expired" role="status">{reviewNotice}</p>}
 
       {workspace.fixture.localRole === 'referee' && (
@@ -216,7 +247,6 @@ export function ActionInspector({
 
       {workspace.fixture.localRole === 'organizer' && (
         <div className="action-stack">
-          <RoleInvites fixtureId={workspace.fixture.fixtureId} bridge={bridge} busy={busy} onSafeAction={onSafeAction} />
           {!workspace.canonical.funded && commandButton('fundFixture', 'Fund referee fee', <CircleDollarSign aria-hidden="true" size={17} />, 'primary-button')}
           {disputed && <label>Resolution record<textarea rows={3} value={resolutionReason} onChange={(event) => setResolutionReason(event.target.value)} /></label>}
           {disputed && commandButton('resolveDispute:PAY_REFEREE', 'Resolve: pay referee', <BadgeCheck aria-hidden="true" size={17} />, 'primary-button')}
@@ -224,6 +254,7 @@ export function ActionInspector({
           {commandButton('settleFixture', 'Settle fee', <CircleDollarSign aria-hidden="true" size={17} />, 'primary-button')}
           {commandButton('refundFixture', 'Refund fixture', <RotateCcw aria-hidden="true" size={17} />)}
           {commandButton('finalizeDisputeTimeout', 'Finalize timeout', <AlertOctagon aria-hidden="true" size={17} />)}
+          <RoleInvites fixtureId={workspace.fixture.fixtureId} bridge={bridge} busy={busy} onSafeAction={onSafeAction} />
         </div>
       )}
 

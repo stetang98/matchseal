@@ -64,7 +64,7 @@ const approvalSignatureB = `0x${'4'.repeat(130)}`
 const verifiedMedia: EvidenceMediaConfig = {
   consoleCapture: {
     status: 'verified',
-    fileName: 'matchseal-console-v1.png',
+    fileName: 'matchseal-console-v2.png',
     sha256: '9'.repeat(64),
     width: 1440,
     height: 900,
@@ -222,8 +222,8 @@ describe('ProofPage', () => {
   it('keeps malformed or contextual console capture values pending', () => {
     const invalidInputs = [
       { status: 'verified', fileName: 'matchseal-football-context-v1.png' },
-      { status: 'verified', fileName: '../matchseal-console-v1.png' },
-      { status: 'verified', fileName: '//cdn.example/matchseal-console-v1.png' },
+      { status: 'verified', fileName: '../matchseal-console-v2.png' },
+      { status: 'verified', fileName: '//cdn.example/matchseal-console-v2.png' },
       { status: 'verified', fileName: 'matchseal-console-v1.jpg' },
       { status: 'pending' }
     ]

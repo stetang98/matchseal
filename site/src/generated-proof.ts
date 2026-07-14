@@ -6,10 +6,10 @@ export const generatedProofManifest = proofManifestJson as SiteProofManifest
 export const generatedEvidenceMedia = {
   "consoleCapture": {
     "status": "verified",
-    "fileName": "matchseal-console-v1.png",
-    "sha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "fileName": "matchseal-console-v2.png",
+    "sha256": "40bb2e3d6101daccc07c465c3ae8a65e1b1851de35a830032f1ec58fd6a64ae7",
     "width": 1440,
-    "height": 928,
-    "reviewedAt": "2026-07-13T14:27:05.000Z"
+    "height": 1024,
+    "reviewedAt": "2026-07-14T13:41:18.000Z"
   }
 } as const satisfies EvidenceMediaConfig

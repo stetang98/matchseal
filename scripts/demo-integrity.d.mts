@@ -52,6 +52,7 @@ export interface ProcessRegistry {
   terminateAll(options?: { readonly graceMs?: number }): Promise<void>
 }
 export function createProcessRegistry(): ProcessRegistry
+export function formatTrackedCommandError(command: string, error: unknown): string
 export function runTrackedCommand(
   registry: ProcessRegistry,
   command: string,

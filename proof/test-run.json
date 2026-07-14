@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "completedAt": "2026-07-14T00:35:35.003Z",
+  "completedAt": "2026-07-14T14:01:32.274Z",
   "command": "npm run test",
-  "sourceFingerprint": "0x5c05b5f847e0bf5d9d854df38741a5fd3712a6f0ba8ef8f055db372ebfe3f41c",
+  "sourceFingerprint": "0x2d014e04c8211bf161076153d2becc830b9ce97ecb399bd58d949d869e2320ea",
   "success": true,
-  "passed": 814,
+  "passed": 840,
   "failed": 0,
   "skipped": 0,
   "suites": [
     {
       "name": "core",
-      "testFiles": 59,
-      "passed": 632,
+      "testFiles": 61,
+      "passed": 656,
       "failed": 0,
       "skipped": 0
     },
     {
       "name": "desktop",
       "testFiles": 26,
-      "passed": 137,
+      "passed": 139,
       "failed": 0,
       "skipped": 0
     },

@@ -7,6 +7,7 @@ import {
   assertMatchingBindings,
   assertMatchingTreeManifest,
   createProcessRegistry,
+  formatTrackedCommandError,
   hashDirectoryTree,
   runTrackedCommand,
   sha256File
@@ -24,6 +25,9 @@ const narrationName = `matchseal-demo-narration-${version}.wav`
 const subtitleName = `matchseal-demo-subtitles-${version}.srt`
 const timelineName = `matchseal-demo-timeline-${version}.json`
 const audioQcName = `matchseal-demo-audio-qc-${version}.json`
+const ttsSpecPath = join(workDir, 'mlx-spec.json')
+const ttsProjectPath = join(projectRoot, 'ops', 'tts', 'pyproject.toml')
+const ttsLockPath = join(projectRoot, 'ops', 'tts', 'uv.lock')
 const captureQcName = `matchseal-demo-capture-qc-${version}.json`
 const outputName = `matchseal-demo-${version}.mp4`
 const qcName = `matchseal-demo-final-qc-${version}.json`
@@ -32,7 +36,7 @@ const testProofPath = join(projectRoot, 'proof', 'test-run.json')
 const publicProofPath = join(projectRoot, 'site', 'public', 'proof.json')
 const distProofPath = join(siteDistSnapshotDir, 'proof.json')
 const distIndexPath = join(siteDistSnapshotDir, 'index.html')
-const consoleCapturePath = join(siteDistSnapshotDir, 'matchseal-console-v1.png')
+const consoleCapturePath = join(siteDistSnapshotDir, 'matchseal-console-v2.png')
 const coverPath = join(projectRoot, 'assets', 'cover', 'matchseal-submission-cover-background-v1.png')
 const logoPath = join(projectRoot, 'assets', 'brand', 'matchseal-logo-480-v1.png')
 
@@ -46,8 +50,7 @@ async function run(command, args, options = {}) {
       stdio: options.stdio ?? ['ignore', 'pipe', 'pipe']
     })
   } catch (error) {
-    const stderr = error?.stderr?.toString().trim()
-    throw new Error(`${command} failed${stderr === undefined || stderr.length === 0 ? '' : `: ${stderr}`}`)
+    throw new Error(formatTrackedCommandError(command, error), { cause: error })
   }
 }
 
@@ -74,7 +77,8 @@ function durationOf(probe) {
 async function main() {
 for (const name of [screenName, narrationName, subtitleName, timelineName, audioQcName, captureQcName]) required(name)
 for (const path of [
-  cuesPath, testProofPath, publicProofPath, distProofPath, distIndexPath,
+  cuesPath, testProofPath, publicProofPath, distProofPath, distIndexPath, ttsSpecPath,
+  ttsProjectPath, ttsLockPath,
   consoleCapturePath, coverPath, logoPath
 ]) {
   if (!existsSync(path)) throw new Error(`Required demo input is missing: ${path}`)
@@ -101,6 +105,9 @@ const captureInputBindings = {
   cues: await sha256File(cuesPath),
   testProof: await sha256File(testProofPath),
   siteDistTree: siteDistTree.digest,
+  ttsSpec: await sha256File(ttsSpecPath),
+  ttsProject: await sha256File(ttsProjectPath),
+  ttsLock: await sha256File(ttsLockPath),
   narration: await sha256File(join(artifactDir, narrationName)),
   subtitles: await sha256File(join(artifactDir, subtitleName)),
   timeline: await sha256File(join(artifactDir, timelineName)),

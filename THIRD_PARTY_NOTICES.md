@@ -27,7 +27,7 @@ OpenAI's built-in image generation tool was used on 2026-07-12 for:
 - `assets/brand/matchseal-logo-v1-source.png`, with the processed transparent and 480px derivatives. Prompt and processing details: `assets/brand/matchseal-logo-generation-v1.md`.
 - `assets/cover/matchseal-submission-cover-background-v1.png`. Prompt and intended contextual use: `assets/cover/matchseal-cover-generation-v1.md`.
 
-The contextual football image and logo are labeled as non-product assets. Product UI evidence uses `site/public/matchseal-console-v1.png`, captured from the running Playwright harness and independently digest-bound in `site/capture-evidence.json`.
+The contextual football image and logo are labeled as non-product assets. Product UI evidence uses `site/public/matchseal-console-v2.png`, captured from the running Playwright harness and independently digest-bound in `site/capture-evidence.json`.
 
 ## Development Tooling
 

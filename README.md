@@ -12,7 +12,7 @@ Built for the [Tether Developers Cup](https://dorahacks.io/hackathon/tether-deve
 
 Public evidence: [stetang98.github.io/matchseal](https://stetang98.github.io/matchseal/)
 
-![Synthetic MatchSeal renderer-fixture capture](site/public/matchseal-console-v1.png)
+![Synthetic MatchSeal renderer-fixture capture](site/public/matchseal-console-v2.png)
 
 The screenshot is a synthetic renderer fixture from the Playwright application harness and is visibly labeled `DEMO DATA - NOT CHAIN PROOF`. It is not a packaged Electron capture or chain-execution proof. Real network evidence is published separately in `proof/manifest.json` and `artifacts/sepolia-golden-flow.json`.
 
@@ -49,7 +49,7 @@ npm ci
 npm run check
 ```
 
-The current gate records 814 passing Vitest tests, 49 passing Foundry tests, both TypeScript checks, evidence generation, the site build, and a tracked-file secret scan.
+The current gate records 840 passing Vitest tests, 49 passing Foundry tests, both TypeScript checks, evidence generation, the site build, and a tracked-file secret scan.
 
 Run the clearly labeled interactive UI harness:
 

@@ -1,4 +1,4 @@
-import { FileOutput, Settings2 } from 'lucide-react'
+import { Circle, FileOutput, Settings2 } from 'lucide-react'
 
 import type { WorkspaceSnapshot } from '../../../shared/contracts.js'
 import logo from '../assets/matchseal-logo-v1.png'
@@ -35,11 +35,18 @@ export function UtilityBar({
         <b>{workspace.fixture.fixtureId}</b>
       </div>
       <div className="utility-spacer" />
+      <div className="utility-meta utility-network">
+        <span className="utility-label">Network</span>
+        <b><Circle aria-hidden="true" fill="currentColor" size={8} /> Sepolia</b>
+      </div>
       <Status label={syncLabel(workspace.sync.phase)} tone={healthy ? 'healthy' : 'pending'} />
       {workspace.sync.localPendingEventCount > 0 && (
         <span className="pending-count">{workspace.sync.localPendingEventCount} pending</span>
       )}
-      <span className="role-label">{workspace.fixture.localRole}</span>
+      <div className="utility-meta utility-role">
+        <span className="utility-label">Role</span>
+        <b className="role-label">{workspace.fixture.localRole}</b>
+      </div>
       <button className="icon-button" type="button" onClick={onExport} disabled={exportDisabled} title="Export public proof" aria-label="Export public proof">
         <FileOutput aria-hidden="true" size={19} />
       </button>

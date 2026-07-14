@@ -29,6 +29,7 @@ const workspacePathspecs = Object.freeze([
   'apps',
   'contracts',
   'packages',
+  'ops/tts',
   'scripts',
   'site/src',
   'site/test',

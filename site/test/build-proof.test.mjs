@@ -81,7 +81,7 @@ function reviewedRecord(digest) {
     schemaVersion: 1,
     consoleCapture: {
       status: 'verified',
-      fileName: 'matchseal-console-v1.png',
+      fileName: 'matchseal-console-v2.png',
       reviewedSha256: digest,
       review: {
         method: 'manual-visual-qa',
@@ -100,7 +100,7 @@ describe('console capture provenance', () => {
   it('rejects an exact-name symlink', async () => {
     const directory = await temporaryDirectory()
     const contextualPath = path.join(directory, 'matchseal-football-context-v1.png')
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     await installKnownAssets(directory)
     const image = await readFile(contextualPath)
     await symlink(contextualPath, capturePath)
@@ -114,7 +114,7 @@ describe('console capture provenance', () => {
   it('rejects a contextual PNG renamed to the capture filename', async () => {
     const directory = await temporaryDirectory()
     const contextualPath = path.join(directory, 'matchseal-football-context-v1.png')
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     await installKnownAssets(directory)
     const contextualImage = await readFile(contextualPath)
     const digest = createHash('sha256').update(contextualImage).digest('hex')
@@ -131,7 +131,7 @@ describe('console capture provenance', () => {
     await installKnownAssets(directory, 'matchseal-logo-transparent-v1.png')
 
     await expect(verifyConsoleCapture({
-      capturePath: path.join(directory, 'matchseal-console-v1.png'),
+      capturePath: path.join(directory, 'matchseal-console-v2.png'),
       evidenceRecord: { schemaVersion: 1, consoleCapture: { status: 'pending' } }
     })).rejects.toThrow(/matchseal-logo-transparent-v1\.png.*missing/i)
   })
@@ -142,7 +142,7 @@ describe('console capture provenance', () => {
     await writeFile(path.join(directory, 'matchseal-football-context-v1.png'), validPng())
 
     await expect(verifyConsoleCapture({
-      capturePath: path.join(directory, 'matchseal-console-v1.png'),
+      capturePath: path.join(directory, 'matchseal-console-v2.png'),
       evidenceRecord: { schemaVersion: 1, consoleCapture: { status: 'pending' } }
     })).rejects.toThrow(/matchseal-football-context-v1\.png.*digest/i)
   })
@@ -150,7 +150,7 @@ describe('console capture provenance', () => {
   it('rejects the historical contextual digest when comparator paths are elsewhere', async () => {
     const directory = await temporaryDirectory()
     const comparatorDirectory = path.join(directory, 'comparators-moved')
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     await installKnownAssets(comparatorDirectory)
     const historicalContext = await readFile(path.join(siteRoot, 'public', 'matchseal-football-context-v1.png'))
     const digest = createHash('sha256').update(historicalContext).digest('hex')
@@ -165,7 +165,7 @@ describe('console capture provenance', () => {
 
   it('rejects a signature-only truncated PNG', async () => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     await installKnownAssets(directory)
     await writeFile(capturePath, pngSignature)
 
@@ -177,7 +177,7 @@ describe('console capture provenance', () => {
 
   it('rejects a digest mismatch', async () => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     await installKnownAssets(directory)
     await writeFile(capturePath, validPng())
 
@@ -189,7 +189,7 @@ describe('console capture provenance', () => {
 
   it('accepts a fully decoded PNG whose digest and review metadata match', async () => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     const image = validPng()
     const digest = createHash('sha256').update(image).digest('hex')
     await installKnownAssets(directory)
@@ -200,7 +200,7 @@ describe('console capture provenance', () => {
       evidenceRecord: reviewedRecord(digest)
     })).resolves.toEqual({
       status: 'verified',
-      fileName: 'matchseal-console-v1.png',
+      fileName: 'matchseal-console-v2.png',
       sha256: digest,
       width: 640,
       height: 360,
@@ -216,7 +216,7 @@ describe('console capture provenance', () => {
     ['non-canonical review time', (record) => { record.consoleCapture.review.reviewedAt = ' 2026-07-12T12:00:00.000Z ' }, /review timestamp.*canonical ISO/i]
   ])('rejects %s metadata', async (_label, mutate, expectedError) => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     const image = validPng()
     const record = reviewedRecord(createHash('sha256').update(image).digest('hex'))
     mutate(record)
@@ -228,7 +228,7 @@ describe('console capture provenance', () => {
 
   it('rejects a capture timestamp later than its review timestamp', async () => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     const image = validPng()
     const record = reviewedRecord(createHash('sha256').update(image).digest('hex'))
     record.consoleCapture.source.capturedAt = '2026-07-12T12:00:01.000Z'
@@ -243,7 +243,7 @@ describe('console capture provenance', () => {
     [[['API', 'KEY'].join('_'), 'super-secret-value'].join('='), 'secret-shaped value']
   ])('rejects %s free-text metadata instead of publishing it', async (description) => {
     const directory = await temporaryDirectory()
-    const capturePath = path.join(directory, 'matchseal-console-v1.png')
+    const capturePath = path.join(directory, 'matchseal-console-v2.png')
     const image = validPng()
     const record = reviewedRecord(createHash('sha256').update(image).digest('hex'))
     record.consoleCapture.source.description = description

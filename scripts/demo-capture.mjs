@@ -32,6 +32,9 @@ const timelinePath = join(artifactDir, `matchseal-demo-timeline-${version}.json`
 const narrationPath = join(artifactDir, `matchseal-demo-narration-${version}.wav`)
 const subtitlePath = join(artifactDir, `matchseal-demo-subtitles-${version}.srt`)
 const audioQcPath = join(artifactDir, `matchseal-demo-audio-qc-${version}.json`)
+const ttsSpecPath = join(workDir, 'mlx-spec.json')
+const ttsProjectPath = join(projectRoot, 'ops', 'tts', 'pyproject.toml')
+const ttsLockPath = join(projectRoot, 'ops', 'tts', 'uv.lock')
 const capturePath = join(artifactDir, `matchseal-demo-screen-${version}.webm`)
 const captureQcPath = join(artifactDir, `matchseal-demo-capture-qc-${version}.json`)
 const coverPath = join(projectRoot, 'assets', 'cover', 'matchseal-submission-cover-background-v1.png')
@@ -41,10 +44,10 @@ const publicProofPath = join(projectRoot, 'site', 'public', 'proof.json')
 const distProofPath = join(projectRoot, 'site', 'dist', 'proof.json')
 const distIndexPath = join(projectRoot, 'site', 'dist', 'index.html')
 const siteDistDir = join(projectRoot, 'site', 'dist')
-const consoleCapturePath = join(projectRoot, 'site', 'public', 'matchseal-console-v1.png')
+const consoleCapturePath = join(projectRoot, 'site', 'public', 'matchseal-console-v2.png')
 const snapshotProofPath = join(siteDistSnapshotDir, 'proof.json')
 const snapshotIndexPath = join(siteDistSnapshotDir, 'index.html')
-const snapshotConsoleCapturePath = join(siteDistSnapshotDir, 'matchseal-console-v1.png')
+const snapshotConsoleCapturePath = join(siteDistSnapshotDir, 'matchseal-console-v2.png')
 
 function requiredFile(path) {
   if (!existsSync(path)) throw new Error(`Required demo input is missing: ${path}`)
@@ -76,7 +79,8 @@ async function scrollHeading(page, level, name) {
 }
 
 for (const path of [
-  cuesPath, timelinePath, narrationPath, subtitlePath, audioQcPath, coverPath, logoPath,
+  cuesPath, timelinePath, narrationPath, subtitlePath, audioQcPath, ttsSpecPath,
+  ttsProjectPath, ttsLockPath, coverPath, logoPath,
   testProofPath, publicProofPath, distProofPath, distIndexPath, consoleCapturePath
 ]) requiredFile(path)
 if (existsSync(capturePath) || existsSync(captureQcPath)) {
@@ -106,7 +110,10 @@ const logoBytes = readFileSync(logoPath)
 const audioInputBindings = {
   cues: await sha256File(cuesPath),
   testProof: await sha256File(testProofPath),
-  siteDistTree: siteDistTree.digest
+  siteDistTree: siteDistTree.digest,
+  ttsSpec: await sha256File(ttsSpecPath),
+  ttsProject: await sha256File(ttsProjectPath),
+  ttsLock: await sha256File(ttsLockPath)
 }
 const audioOutputBindings = {
   narration: await sha256File(narrationPath),
@@ -228,7 +235,7 @@ try {
     await page.getByText('DEMO DATA - NOT CHAIN PROOF', { exact: true }).waitFor()
   })
   await runCue('operations', async () => {
-    await scrollHeading(page, 2, 'Full time')
+    await page.getByText('Integrity health', { exact: true }).waitFor()
   })
   await runCue('pears', async () => {
     await scrollHeading(page, 2, 'Event timeline')

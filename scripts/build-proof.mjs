@@ -15,7 +15,7 @@ import {
 const scriptPath = fileURLToPath(import.meta.url)
 const scriptDir = path.dirname(scriptPath)
 const defaultRootDir = path.resolve(scriptDir, '..')
-const verifiedCaptureBasename = 'matchseal-console-v1.png'
+const verifiedCaptureBasename = 'matchseal-console-v2.png'
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const minimumCaptureWidth = 640
 const minimumCaptureHeight = 360

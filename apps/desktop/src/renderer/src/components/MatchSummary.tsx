@@ -1,6 +1,7 @@
 import { Bot, CircleDollarSign, Radio, Shield, Users, WalletCards } from 'lucide-react'
 
 import type { WorkspaceSnapshot } from '../../../shared/contracts.js'
+import { groupedUnits } from '../format.js'
 import { Status } from './Status.js'
 
 function qvacLabel(phase: WorkspaceSnapshot['qvac']['phase']): string {
@@ -24,6 +25,7 @@ export function MatchSummary({ workspace }: { readonly workspace: WorkspaceSnaps
     : workspace.canonical.kickoffEventId !== null ? 'Live' : 'Pre-match'
   return (
     <section className="summary-panel" aria-labelledby="summary-heading">
+      <p className="desktop-summary-label">Integrity health</p>
       <div className="section-heading compact-heading">
         <p className="eyebrow">Match summary</p>
         <h2 id="summary-heading">{matchStatus}</h2>
@@ -34,7 +36,7 @@ export function MatchSummary({ workspace }: { readonly workspace: WorkspaceSnaps
         <div><span>{workspace.fixture.awayTeamName}</span><strong>{workspace.canonical.score.away}</strong></div>
       </div>
       <dl className="summary-list">
-        <div><dt><CircleDollarSign aria-hidden="true" size={17} /> Referee fee</dt><dd>{workspace.fixture.refereeFeeUnits} units</dd></div>
+        <div><dt><CircleDollarSign aria-hidden="true" size={17} /> Referee fee</dt><dd>{groupedUnits(workspace.fixture.refereeFeeUnits)} units</dd></div>
         <div><dt><Users aria-hidden="true" size={17} /> Peer acknowledgments</dt><dd>{workspace.sync.peerAckCount}</dd></div>
         <div><dt><Radio aria-hidden="true" size={17} /> Canonical events</dt><dd>{workspace.canonical.eventCount}</dd></div>
         <div><dt><WalletCards aria-hidden="true" size={17} /> Network</dt><dd>Sepolia</dd></div>
