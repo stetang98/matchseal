@@ -451,6 +451,33 @@ export class MatchSealWallet {
     }
   }
 
+  async readApprovalTerms(captain: 'home' | 'away'): Promise<{ readonly nonce: bigint; readonly deadline: bigint }> {
+    this.#assertOpen()
+    await assertVaultConfiguration(this.#reader, this.#config)
+    const captainAddress = captain === 'home' ? this.#config.homeCaptain : this.#config.awayCaptain
+    let nonceValue: unknown
+    let timestamp: bigint
+    try {
+      ;[nonceValue, timestamp] = await Promise.all([
+        this.#reader.readContract({
+          address: this.#config.vaultAddress,
+          functionName: 'nonces',
+          args: [captainAddress]
+        }),
+        this.#reader.getLatestBlockTimestamp()
+      ])
+    } catch {
+      throw walletError('RPC_FAILED')
+    }
+    const nonce = normalizeUint(nonceValue)
+    if (nonce === undefined || timestamp < 0n || timestamp > MAX_UINT256) throw walletError('RPC_FAILED')
+    const latestDeadline = this.#config.disputeDeadline - 1n
+    const requestedDeadline = timestamp + 1_800n
+    const deadline = requestedDeadline < latestDeadline ? requestedDeadline : latestDeadline
+    if (deadline < timestamp) throw walletError('ACTION_NOT_ALLOWED')
+    return deepFreeze({ nonce, deadline })
+  }
+
   async signApproval(input: ApprovalRequest): Promise<ApprovalEvidence> {
     this.#assertOpen()
     const snapshot = snapshotApprovalRequest(input)

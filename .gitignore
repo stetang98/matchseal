@@ -7,6 +7,8 @@ dist/
 out/
 build/
 coverage/
+**/playwright-report/
+**/test-results/
 *.tsbuildinfo
 
 # Native bundles
@@ -44,10 +46,21 @@ recordings/
 *.webm
 *.mov
 
+# Demo production intermediates and hosted media
+artifacts/demo/work-*/
+artifacts/demo/qc-*/
+artifacts/demo/whisper-*/
+artifacts/demo/*.wav
+artifacts/demo/*.webm
+artifacts/demo/*.mp4
+
 # Wallet material
 .wallet/
 wallets/
 keystore/
+**/keystores/
+**/keystore.password
+**/*-keystore.json
 *.pem
 *.key
 *.seed

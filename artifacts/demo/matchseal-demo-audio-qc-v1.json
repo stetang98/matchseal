@@ -1,0 +1,28 @@
+{
+  "version": "v1",
+  "voice": "Matilda (Premium)",
+  "speakingRate": 172,
+  "cueCount": 17,
+  "measuredCueSeconds": [
+    9.096,
+    8.784,
+    9.411,
+    9.067,
+    7.426,
+    10.363,
+    9.607,
+    9.201,
+    12.072,
+    12.706,
+    9.352,
+    8.923,
+    7.645,
+    11.455,
+    10.015,
+    11.767,
+    3.49
+  ],
+  "measuredNarrationSeconds": 169.231,
+  "hardLimitSeconds": 180,
+  "withinHardLimit": true
+}

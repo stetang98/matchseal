@@ -1,4 +1,4 @@
-import { MatchRoleSchema } from '@matchseal/domain'
+import { MatchRoleSchema } from '@matchseal/domain/events'
 import { z } from 'zod'
 
 export const IPC_CHANNELS = {
@@ -40,6 +40,7 @@ const MinuteSchema = z.number().int().min(0).max(130)
 const SideSchema = z.enum(['home', 'away'])
 
 const FixtureIdSchema = z.object({ fixtureId: IdentifierSchema }).strict()
+const ReviewedFixtureIdSchema = z.object({ fixtureId: IdentifierSchema, capabilityVersion: HashSchema }).strict()
 const PublicRoleSchema = z.enum(['referee', 'homeCaptain', 'awayCaptain'])
 
 export const RoleProfileSchema = z.object({
@@ -120,33 +121,28 @@ export const RequestSchemas = {
   [IPC_CHANNELS.appendEvent]: z.object({ fixtureId: IdentifierSchema, draft: EventDraftSchema }).strict(),
   [IPC_CHANNELS.getSnapshot]: FixtureIdSchema,
   [IPC_CHANNELS.draftIncident]: z.object({ fixtureId: IdentifierSchema, note: BoundedTextSchema }).strict(),
-  [IPC_CHANNELS.proposeReport]: z.object({
-    fixtureId: IdentifierSchema,
-    reportHash: HashSchema,
-    contentRevisionHash: HashSchema
-  }).strict(),
+  [IPC_CHANNELS.proposeReport]: ReviewedFixtureIdSchema,
   [IPC_CHANNELS.acceptReport]: z.object({
     fixtureId: IdentifierSchema,
     captain: z.enum(['home', 'away']),
-    reportHash: HashSchema,
-    nonce: DecimalUnitsSchema,
-    deadline: DecimalUnitsSchema
+    capabilityVersion: HashSchema
   }).strict(),
   [IPC_CHANNELS.openDispute]: z.object({
     fixtureId: IdentifierSchema,
     captain: z.enum(['home', 'away']),
-    reportHash: HashSchema,
-    reason: BoundedTextSchema
+    reason: BoundedTextSchema,
+    capabilityVersion: HashSchema
   }).strict(),
   [IPC_CHANNELS.resolveDispute]: z.object({
     fixtureId: IdentifierSchema,
     outcome: z.enum(['PAY_REFEREE', 'REFUND_ORGANIZER']),
-    reason: BoundedTextSchema
+    reason: BoundedTextSchema,
+    capabilityVersion: HashSchema
   }).strict(),
-  [IPC_CHANNELS.refundFixture]: FixtureIdSchema,
-  [IPC_CHANNELS.finalizeDisputeTimeout]: FixtureIdSchema,
-  [IPC_CHANNELS.fundFixture]: FixtureIdSchema,
-  [IPC_CHANNELS.settleFixture]: FixtureIdSchema,
+  [IPC_CHANNELS.refundFixture]: ReviewedFixtureIdSchema,
+  [IPC_CHANNELS.finalizeDisputeTimeout]: ReviewedFixtureIdSchema,
+  [IPC_CHANNELS.fundFixture]: ReviewedFixtureIdSchema,
+  [IPC_CHANNELS.settleFixture]: ReviewedFixtureIdSchema,
   [IPC_CHANNELS.exportProof]: FixtureIdSchema,
   [IPC_CHANNELS.subscribe]: z.object({}).strict(),
   [IPC_CHANNELS.releaseSubscription]: z.object({ subscriptionId: IdentifierSchema }).strict()
@@ -179,6 +175,220 @@ export const RendererEventSchema = z.discriminatedUnion('type', [
 export const SubscriptionAckSchema = z.object({
   subscriptionId: IdentifierSchema
 }).strict()
+
+const PublicEventSchema = z.object({
+  eventId: IdentifierSchema,
+  writerRole: MatchRoleSchema,
+  lamportTime: z.number().int().nonnegative(),
+  eventType: z.enum([
+    'fixtureCreated', 'fixtureFunded', 'kickoff', 'fullTime', 'goal', 'yellowCard', 'redCard',
+    'substitution', 'incident', 'correction', 'correctionRequest', 'reportProposal', 'reportAcceptance',
+    'reportDispute', 'disputeResolution', 'settlementReceipt', 'organizerRefundReceipt', 'disputeTimeoutReceipt'
+  ]),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().min(1).max(64)
+}).strict()
+
+export const CommandNameSchema = z.enum([
+  'fundFixture',
+  'proposeReport',
+  'acceptReport:home',
+  'acceptReport:away',
+  'openDispute:home',
+  'openDispute:away',
+  'resolveDispute:PAY_REFEREE',
+  'resolveDispute:REFUND_ORGANIZER',
+  'refundFixture',
+  'finalizeDisputeTimeout',
+  'settleFixture'
+])
+
+export type CommandName = z.infer<typeof CommandNameSchema>
+
+const DisableReasonSchema = z.enum([
+  'NO_FIXTURE', 'CONNECTING', 'OFFLINE_UNSYNCED', 'NOT_CONVERGED', 'STALE_SNAPSHOT', 'WRONG_ROLE',
+  'TRANSACTION_ACTIVE', 'WALLET_UNAVAILABLE', 'RPC_UNAVAILABLE', 'TEST_FUNDS_REQUIRED',
+  'INVALID_CANONICAL_STATE', 'REPORT_REQUIRED', 'REPORT_STALE', 'APPROVAL_ALREADY_RECORDED',
+  'DISPUTE_OPEN', 'WINDOW_CLOSED', 'TERMINAL'
+])
+
+const TransactionReviewSchema = z.object({
+  kind: z.literal('transaction'),
+  role: MatchRoleSchema,
+  fixtureId: IdentifierSchema,
+  chainId: z.literal(11_155_111),
+  chainName: z.literal('Sepolia'),
+  contractAddress: AddressSchema,
+  recipientAddress: AddressSchema,
+  assetAddress: AddressSchema,
+  amountUnits: DecimalUnitsSchema,
+  maxNetworkFeeUnits: DecimalUnitsSchema
+}).strict()
+
+const SignatureReviewSchema = z.object({
+  kind: z.literal('signature'),
+  role: z.enum(['homeCaptain', 'awayCaptain']),
+  fixtureId: IdentifierSchema,
+  chainId: z.literal(11_155_111),
+  contractAddress: AddressSchema,
+  reportHash: HashSchema,
+  nonce: DecimalUnitsSchema,
+  deadline: DecimalUnitsSchema
+}).strict()
+
+export const CommandCapabilitySchema = z.discriminatedUnion('allowed', [
+  z.object({ allowed: z.literal(false), reason: DisableReasonSchema }).strict(),
+  z.object({
+    allowed: z.literal(true),
+    review: z.union([TransactionReviewSchema, SignatureReviewSchema]).nullable()
+  }).strict()
+])
+
+export const WorkspaceSnapshotSchema = z.object({
+  fixture: z.object({
+    fixtureId: IdentifierSchema,
+    homeTeamName: z.string().trim().min(1).max(120),
+    awayTeamName: z.string().trim().min(1).max(120),
+    refereeFeeUnits: DecimalUnitsSchema,
+    localRole: MatchRoleSchema
+  }).strict(),
+  canonical: z.object({
+    eventCount: z.number().int().nonnegative(),
+    quarantineCount: z.number().int().nonnegative(),
+    score: z.object({ home: z.number().int().nonnegative(), away: z.number().int().nonnegative() }).strict(),
+    created: z.boolean(),
+    funded: z.boolean(),
+    kickoffEventId: IdentifierSchema.nullable(),
+    fullTimeEventId: IdentifierSchema.nullable(),
+    canonicalReportHash: HashSchema.nullable(),
+    proposedReportHash: HashSchema.nullable(),
+    currentContentRevisionHash: HashSchema,
+    proposedContentRevisionHash: HashSchema.nullable(),
+    reportAcceptances: z.object({ home: HashSchema.nullable(), away: HashSchema.nullable() }).strict(),
+    unresolvedDisputes: z.array(z.object({
+      eventId: IdentifierSchema,
+      raisedBy: z.enum(['home', 'away']),
+      reasonHash: HashSchema
+    }).strict()).max(32),
+    disputeOutcome: z.object({
+      reportHash: HashSchema,
+      settlementApproved: z.boolean(),
+      outcome: z.enum(['PAY_REFEREE', 'REFUND_ORGANIZER']),
+      resolutionEventId: IdentifierSchema
+    }).strict().nullable(),
+    settlement: z.object({ eventId: IdentifierSchema, transactionHash: HashSchema }).strict().nullable()
+  }).strict(),
+  events: z.array(PublicEventSchema).max(1_000),
+  sync: z.object({
+    phase: z.enum(['connecting', 'offline-unsynced', 'online-unconverged', 'converged', 'closed']),
+    convergenceHash: z.string().min(1).max(128).nullable(),
+    peerAckCount: z.number().int().nonnegative(),
+    localPendingEventCount: z.number().int().nonnegative()
+  }).strict(),
+  qvac: z.object({
+    phase: z.enum(['absent', 'downloading', 'ready', 'error']),
+    modelId: z.string().min(1).max(256).nullable(),
+    progressPercent: z.number().min(0).max(100).nullable(),
+    errorCode: z.string().max(80).nullable()
+  }).strict(),
+  wallet: z.object({
+    phase: z.enum(['unavailable', 'initializing', 'needs-test-funds', 'ready']),
+    address: AddressSchema.nullable(),
+    chainId: z.literal(11_155_111),
+    chainName: z.literal('Sepolia'),
+    vaultAddress: AddressSchema,
+    assetAddress: AddressSchema,
+    nativeUnits: DecimalUnitsSchema.nullable(),
+    tokenUnits: DecimalUnitsSchema.nullable(),
+    hasTransactionGas: z.boolean(),
+    hasFixtureTokens: z.boolean()
+  }).strict(),
+  transaction: z.object({
+    command: z.enum([
+      'fundFixture', 'proposeReport', 'openDispute', 'resolveDispute', 'refundFixture',
+      'finalizeDisputeTimeout', 'settleFixture'
+    ]).nullable(),
+    phase: z.enum(['idle', 'submitting', 'pending', 'confirmed', 'reverted', 'unknown', 'cancelled']),
+    transactionHash: HashSchema.nullable()
+  }).strict(),
+  proof: z.object({
+    verifiedReceiptCount: z.number().int().nonnegative(),
+    settlementReceiptVerified: z.boolean()
+  }).strict(),
+  capabilities: z.object({
+    version: HashSchema,
+    commands: z.record(CommandNameSchema, CommandCapabilitySchema)
+  }).strict()
+}).strict()
+
+export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>
+
+export const IncidentDraftSchema = z.object({
+  eventType: z.enum(['incident', 'correction']),
+  minute: z.number().int().min(0).max(150).nullable(),
+  category: z.enum(['safety', 'discipline', 'procedure', 'medical', 'other']),
+  summary: z.string().trim().min(1).max(500),
+  people: z.array(z.string().trim().min(1).max(80)).max(12),
+  ruleCardIds: z.array(z.string().min(1).max(80)).max(8),
+  confidence: z.number().min(0).max(1),
+  needsHumanReview: z.literal(true),
+  source: z.literal('qvac-local'),
+  modelId: z.string().min(1).max(256)
+}).strict()
+
+export type IncidentDraft = z.infer<typeof IncidentDraftSchema>
+
+export const ActionResultSchema = z.object({
+  state: z.enum(['submitted', 'pending', 'confirmed', 'reverted', 'unknown', 'cancelled']),
+  hash: HashSchema.optional()
+}).strict()
+
+const ApprovalResultSchema = z.object({
+  captain: z.enum(['home', 'away']),
+  digest: HashSchema
+}).strict()
+
+const OpenDisputeResultSchema = ActionResultSchema.extend({ reportHash: HashSchema }).strict()
+const RoleInviteSchema = z.object({
+  fixtureId: IdentifierSchema,
+  role: PublicRoleSchema,
+  invite: z.string().min(1).max(8_192),
+  expiresAt: z.iso.datetime({ offset: true })
+}).strict()
+const ExportProofResultSchema = z.discriminatedUnion('canceled', [
+  z.object({ canceled: z.literal(true) }).strict(),
+  z.object({
+    canceled: z.literal(false),
+    fileName: z.string().min(1).max(255),
+    verifiedReceiptCount: z.number().int().nonnegative()
+  }).strict()
+])
+
+const ReleasedSchema = z.object({ released: z.literal(true) }).strict()
+
+export const ResponseSchemas = {
+  [IPC_CHANNELS.createProfile]: RoleProfileSchema,
+  [IPC_CHANNELS.getProfile]: RoleProfileSchema.nullable(),
+  [IPC_CHANNELS.createFixture]: WorkspaceSnapshotSchema,
+  [IPC_CHANNELS.createRoleInvite]: RoleInviteSchema,
+  [IPC_CHANNELS.joinFixture]: WorkspaceSnapshotSchema,
+  [IPC_CHANNELS.appendEvent]: WorkspaceSnapshotSchema,
+  [IPC_CHANNELS.getSnapshot]: WorkspaceSnapshotSchema,
+  [IPC_CHANNELS.draftIncident]: IncidentDraftSchema,
+  [IPC_CHANNELS.proposeReport]: ActionResultSchema,
+  [IPC_CHANNELS.acceptReport]: ApprovalResultSchema,
+  [IPC_CHANNELS.openDispute]: OpenDisputeResultSchema,
+  [IPC_CHANNELS.resolveDispute]: ActionResultSchema,
+  [IPC_CHANNELS.refundFixture]: ActionResultSchema,
+  [IPC_CHANNELS.finalizeDisputeTimeout]: ActionResultSchema,
+  [IPC_CHANNELS.fundFixture]: ActionResultSchema,
+  [IPC_CHANNELS.settleFixture]: ActionResultSchema,
+  [IPC_CHANNELS.exportProof]: ExportProofResultSchema,
+  [IPC_CHANNELS.subscribe]: SubscriptionAckSchema,
+  [IPC_CHANNELS.releaseSubscription]: ReleasedSchema
+} satisfies Record<CommandChannel, z.ZodType>
+
+export type ResponseFor<Channel extends CommandChannel> = z.infer<(typeof ResponseSchemas)[Channel]>
 
 export type RendererEvent = z.infer<typeof RendererEventSchema>
 
@@ -242,62 +452,106 @@ function isArrayIndexKey(key: string): boolean {
   return /^(?:0|[1-9][0-9]*)$/.test(key)
 }
 
-function isPlainData(value: unknown): boolean {
-  const seen = new Set<object>()
-  const queue: Array<{ readonly value: unknown; readonly depth: number }> = [{ value, depth: 0 }]
+interface PlainDataLimits {
+  readonly maxArrayLength: number
+  readonly maxDepth: number
+  readonly maxNodes: number
+  readonly maxObjectKeys: number
+  readonly maxStringBytes: number
+  readonly maxTotalBytes: number
+}
+
+const DEFAULT_PLAIN_DATA_LIMITS: PlainDataLimits = {
+  maxArrayLength: 128,
+  maxDepth: 10,
+  maxNodes: 2_048,
+  maxObjectKeys: 256,
+  maxStringBytes: 8_192,
+  maxTotalBytes: 131_072
+}
+
+const WORKSPACE_RESPONSE_LIMITS: PlainDataLimits = {
+  maxArrayLength: 1_000,
+  maxDepth: 10,
+  maxNodes: 262_144,
+  maxObjectKeys: 256,
+  maxStringBytes: 8_192,
+  maxTotalBytes: 8 * 1_024 * 1_024
+}
+
+const WORKSPACE_RESPONSE_CHANNELS = new Set<CommandChannel>([
+  IPC_CHANNELS.createFixture,
+  IPC_CHANNELS.joinFixture,
+  IPC_CHANNELS.appendEvent,
+  IPC_CHANNELS.getSnapshot
+])
+
+function isPlainData(value: unknown, limits: PlainDataLimits = DEFAULT_PLAIN_DATA_LIMITS): boolean {
+  const activeAncestors = new Set<object>()
+  const queue: Array<
+    | { readonly kind: 'enter'; readonly value: unknown; readonly depth: number }
+    | { readonly kind: 'leave'; readonly value: object }
+  > = [{ kind: 'enter', value, depth: 0 }]
   let totalBytes = 0
   let totalNodes = 0
 
   while (queue.length > 0) {
     const current = queue.pop()!
+    if (current.kind === 'leave') {
+      activeAncestors.delete(current.value)
+      continue
+    }
     totalNodes += 1
-    if (totalNodes > 2_048 || current.depth > 10) return false
+    if (totalNodes > limits.maxNodes || current.depth > limits.maxDepth) return false
 
     const entry = current.value
     if (entry === null || typeof entry === 'boolean') continue
     if (typeof entry === 'number') {
       if (!Number.isFinite(entry)) return false
       totalBytes += 8
+      if (totalBytes > limits.maxTotalBytes) return false
       continue
     }
     if (typeof entry === 'string') {
       const size = inspectedByteLength(entry)
-      if (size > 8_192) return false
+      if (size > limits.maxStringBytes) return false
       totalBytes += size
-      if (totalBytes > 131_072) return false
+      if (totalBytes > limits.maxTotalBytes) return false
       continue
     }
     if (typeof entry !== 'object') return false
-    if (seen.has(entry)) return false
-    seen.add(entry)
+    if (activeAncestors.has(entry)) return false
+    activeAncestors.add(entry)
+    queue.push({ kind: 'leave', value: entry })
 
     const prototype = Object.getPrototypeOf(entry)
     if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) return false
     const descriptors = Object.getOwnPropertyDescriptors(entry)
     const keys = Reflect.ownKeys(descriptors)
-    if (keys.length > 256 || keys.some((key) => typeof key !== 'string')) return false
+    if (keys.some((key) => typeof key !== 'string')) return false
 
     if (Array.isArray(entry)) {
-      if (entry.length > 128) return false
+      if (entry.length > limits.maxArrayLength || keys.length > limits.maxArrayLength + 1) return false
       for (const key of keys) {
         if (typeof key !== 'string') return false
         if (key === 'length') continue
         if (key === '__proto__' || key === 'constructor' || key === 'prototype' || !isArrayIndexKey(key)) return false
         const descriptor = descriptors[key]
         if (descriptor === undefined || 'get' in descriptor || 'set' in descriptor) return false
-        queue.push({ value: descriptor.value, depth: current.depth + 1 })
+        queue.push({ kind: 'enter', value: descriptor.value, depth: current.depth + 1 })
       }
       continue
     }
 
+    if (keys.length > limits.maxObjectKeys) return false
     for (const key of keys) {
       if (typeof key !== 'string') return false
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false
       totalBytes += inspectedByteLength(key)
-      if (totalBytes > 131_072) return false
+      if (totalBytes > limits.maxTotalBytes) return false
       const descriptor = descriptors[key]
       if (descriptor === undefined || 'get' in descriptor || 'set' in descriptor) return false
-      queue.push({ value: descriptor.value, depth: current.depth + 1 })
+      queue.push({ kind: 'enter', value: descriptor.value, depth: current.depth + 1 })
     }
   }
 
@@ -311,6 +565,14 @@ export function parseIpcRequest<Channel extends CommandChannel>(channel: Channel
   const result = RequestSchemas[channel].safeParse(payload)
   if (!result.success) throw new DesktopError('INVALID_IPC_PAYLOAD')
   return result.data as RequestFor<Channel>
+}
+
+export function parseIpcResponse<Channel extends CommandChannel>(channel: Channel, value: unknown): ResponseFor<Channel> {
+  const limits = WORKSPACE_RESPONSE_CHANNELS.has(channel) ? WORKSPACE_RESPONSE_LIMITS : DEFAULT_PLAIN_DATA_LIMITS
+  if (!isPlainData(value, limits)) throw new DesktopError('INTERNAL_ERROR')
+  const result = ResponseSchemas[channel].safeParse(value)
+  if (!result.success) throw new DesktopError('INTERNAL_ERROR')
+  return result.data as ResponseFor<Channel>
 }
 
 export interface PublicError {

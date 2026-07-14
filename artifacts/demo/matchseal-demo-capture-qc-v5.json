@@ -1,0 +1,203 @@
+{
+  "version": "v5",
+  "workspaceFingerprint": "0xf4a907e564721f22f668731108a7cae91c602e9bea83c27f2c93ef6f984dc050",
+  "siteDistTree": {
+    "algorithm": "sha256",
+    "workspaceFingerprint": "0xf4a907e564721f22f668731108a7cae91c602e9bea83c27f2c93ef6f984dc050",
+    "files": [
+      {
+        "path": "assets/index-Bmfk7ouh.css",
+        "sha256": "e4477734b8cfcb083963f7e6d91ebe6e66e2c245cfe3d05a6195bce38a0b467d"
+      },
+      {
+        "path": "assets/index-CcJJMLp5.js",
+        "sha256": "d0e69b098050d9fb02205d9616a7684caa2b1069563282ccd81df3e7d9fa90b7"
+      },
+      {
+        "path": "index.html",
+        "sha256": "ca39d288dd68081b684fc0ed993ec3c85df958d4a6644b60d75526f873d3ba0a"
+      },
+      {
+        "path": "matchseal-console-v1.png",
+        "sha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018"
+      },
+      {
+        "path": "matchseal-football-context-v1.png",
+        "sha256": "c6ad1e0de83f96e2d922a9439b741d0d10aa7bc1aca00f13a17711ae7376d2fd"
+      },
+      {
+        "path": "matchseal-logo-transparent-v1.png",
+        "sha256": "033924649abb1d35017fce593a20d053bf146b060d012c5340dae86782b9c1ac"
+      },
+      {
+        "path": "proof.json",
+        "sha256": "b7b87e9a5d60c66d6d6f1ccdf5a8c16ef29afea23015b42612c180a66d47c804"
+      }
+    ],
+    "digest": "b1f6242f8a976a9d3d966da91b8fcf07cf9ea97870559af99c5f45ee36bc5299"
+  },
+  "siteDistSnapshot": "artifacts/demo/work-v5/site-dist-snapshot",
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "c6f7f5af052bd84a284c512d954970a1972b0529d2755be121c47b5fa080c0ce",
+    "siteDistTree": "b1f6242f8a976a9d3d966da91b8fcf07cf9ea97870559af99c5f45ee36bc5299",
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "a79ea476353bff4ca305b822bba2dc9b7747a5787de3b56a5de47d0eb6d76fc2",
+    "audioQc": "0e56f4006e197f5d42930f3efe3f0bc4326a1273c8f4fb7d469973872b353428",
+    "publicProof": "b7b87e9a5d60c66d6d6f1ccdf5a8c16ef29afea23015b42612c180a66d47c804",
+    "distProof": "b7b87e9a5d60c66d6d6f1ccdf5a8c16ef29afea23015b42612c180a66d47c804",
+    "distIndex": "ca39d288dd68081b684fc0ed993ec3c85df958d4a6644b60d75526f873d3ba0a",
+    "consoleCapture": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "cover": "c6ad1e0de83f96e2d922a9439b741d0d10aa7bc1aca00f13a17711ae7376d2fd",
+    "logo": "35864ff433c259779f58a273a662822b8fe885125c185364227b37f7b29b8fc6"
+  },
+  "outputBindings": {
+    "capture": "b9633a08abec5338efa4c325d8f89c34a89e4f0dc557440349b465396689a958"
+  },
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "plannedDurationSeconds": 169.114,
+  "maximumDispatchDriftSeconds": 0.083,
+  "maximumSceneReadyDriftSeconds": 1.585,
+  "cueActions": [
+    {
+      "id": "problem",
+      "plannedStartSeconds": 0.75,
+      "dispatchSeconds": 0.751,
+      "dispatchDriftSeconds": 0.001,
+      "sceneReadySeconds": 0.751,
+      "sceneReadyDriftSeconds": 0.001
+    },
+    {
+      "id": "disclosure",
+      "plannedStartSeconds": 10.296,
+      "dispatchSeconds": 10.298,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 11.213,
+      "sceneReadyDriftSeconds": 0.917
+    },
+    {
+      "id": "operations",
+      "plannedStartSeconds": 19.53,
+      "dispatchSeconds": 19.532,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 19.925,
+      "sceneReadyDriftSeconds": 0.395
+    },
+    {
+      "id": "pears",
+      "plannedStartSeconds": 29.391,
+      "dispatchSeconds": 29.396,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 29.781,
+      "sceneReadyDriftSeconds": 0.39
+    },
+    {
+      "id": "offline-gate",
+      "plannedStartSeconds": 38.908,
+      "dispatchSeconds": 38.913,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 38.946,
+      "sceneReadyDriftSeconds": 0.038
+    },
+    {
+      "id": "referee-events",
+      "plannedStartSeconds": 46.784,
+      "dispatchSeconds": 46.794,
+      "dispatchDriftSeconds": 0.01,
+      "sceneReadySeconds": 47.818,
+      "sceneReadyDriftSeconds": 1.034
+    },
+    {
+      "id": "qvac",
+      "plannedStartSeconds": 57.597,
+      "dispatchSeconds": 57.6,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 57.726,
+      "sceneReadyDriftSeconds": 0.129
+    },
+    {
+      "id": "report-approval",
+      "plannedStartSeconds": 67.654,
+      "dispatchSeconds": 67.656,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 68.32,
+      "sceneReadyDriftSeconds": 0.666
+    },
+    {
+      "id": "human-review",
+      "plannedStartSeconds": 77.305,
+      "dispatchSeconds": 77.308,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 77.952,
+      "sceneReadyDriftSeconds": 0.647
+    },
+    {
+      "id": "wdk",
+      "plannedStartSeconds": 89.827,
+      "dispatchSeconds": 89.844,
+      "dispatchDriftSeconds": 0.017,
+      "sceneReadySeconds": 91.412,
+      "sceneReadyDriftSeconds": 1.585
+    },
+    {
+      "id": "sepolia-flow",
+      "plannedStartSeconds": 102.983,
+      "dispatchSeconds": 102.985,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 103.352,
+      "sceneReadyDriftSeconds": 0.369
+    },
+    {
+      "id": "receipts",
+      "plannedStartSeconds": 112.785,
+      "dispatchSeconds": 112.792,
+      "dispatchDriftSeconds": 0.007,
+      "sceneReadySeconds": 113.179,
+      "sceneReadyDriftSeconds": 0.394
+    },
+    {
+      "id": "test-token",
+      "plannedStartSeconds": 122.042,
+      "dispatchSeconds": 122.045,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 122.41,
+      "sceneReadyDriftSeconds": 0.368
+    },
+    {
+      "id": "source-bindings",
+      "plannedStartSeconds": 130.137,
+      "dispatchSeconds": 130.139,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 130.508,
+      "sceneReadyDriftSeconds": 0.371
+    },
+    {
+      "id": "honest-boundary",
+      "plannedStartSeconds": 142.042,
+      "dispatchSeconds": 142.047,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 142.591,
+      "sceneReadyDriftSeconds": 0.549
+    },
+    {
+      "id": "verification",
+      "plannedStartSeconds": 152.507,
+      "dispatchSeconds": 152.59,
+      "dispatchDriftSeconds": 0.083,
+      "sceneReadySeconds": 153.016,
+      "sceneReadyDriftSeconds": 0.509
+    },
+    {
+      "id": "close",
+      "plannedStartSeconds": 164.724,
+      "dispatchSeconds": 164.729,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 165.066,
+      "sceneReadyDriftSeconds": 0.342
+    }
+  ]
+}

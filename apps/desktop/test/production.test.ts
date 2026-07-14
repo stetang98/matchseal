@@ -1,13 +1,102 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
-import { createProfileRepository, createProtectedActionJournal, safeFileUrlPath } from '../src/main/production.js'
+import {
+  createProductionDependencies,
+  createProfileRepository,
+  createProtectedActionJournal,
+  profileRpcUrl,
+  safeFileUrlPath
+} from '../src/main/production.js'
 
 describe('production dependency adapters', () => {
   it('decodes file URLs safely for Unicode and reserved path characters', () => {
     const path = '/tmp/MatchSeal #% 证明/proof file.json'
 
     expect(safeFileUrlPath(pathToFileURL(path))).toBe(path)
+  })
+
+  it('allows profile bootstrapping with only a safe Sepolia RPC endpoint', () => {
+    expect(profileRpcUrl({
+      MATCHSEAL_SEPOLIA_RPC_URL: 'https://ethereum-sepolia-rpc.publicnode.com'
+    })).toBe('https://ethereum-sepolia-rpc.publicnode.com/')
+
+    expect(() => profileRpcUrl({
+      MATCHSEAL_SEPOLIA_RPC_URL: 'http://127.0.0.1:8545'
+    })).toThrowError(expect.objectContaining({ code: 'WALLET_UNAVAILABLE' }))
+  })
+
+  it('creates and persists a production profile with only the Sepolia RPC configured', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'matchseal-production-profile-'))
+    const recoveryWords = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    const walletAddress = '0x1111111111111111111111111111111111111111'
+    const walletManagerEvm = { name: 'test-wallet-manager' }
+    const registerWallet = vi.fn()
+    const getAccount = vi.fn(async () => ({ getAddress: vi.fn(async () => walletAddress) }))
+    const dispose = vi.fn()
+    const createWdkRuntime = vi.fn(() => ({ registerWallet, getAccount, dispose }))
+    const createRecoveryWords = vi.fn(() => recoveryWords)
+    const createSigningIdentity = vi.fn(() => ({
+      publicKey: '0x' + '1'.repeat(88),
+      signingMaterial: 'production-signing-material'
+    }))
+    const options = {
+      userData,
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value: string) => Buffer.from(value, 'utf8'),
+        decryptString: (value: Buffer) => value.toString('utf8')
+      },
+      dialog: { showSaveDialog: vi.fn() },
+      environment: {
+        MATCHSEAL_SEPOLIA_RPC_URL: 'https://ethereum-sepolia-rpc.publicnode.com'
+      },
+      profileBootstrap: {
+        createSigningIdentity,
+        createRecoveryWords,
+        createWdkRuntime,
+        walletManagerEvm
+      }
+    }
+
+    try {
+      const dependencies = createProductionDependencies(options)
+
+      await expect(dependencies.createProfile('referee')).resolves.toEqual({
+        role: 'referee',
+        signingPublicKey: '0x' + '1'.repeat(88),
+        walletAddress
+      })
+      await expect(dependencies.getProfile('referee')).resolves.toEqual({
+        role: 'referee',
+        signingPublicKey: '0x' + '1'.repeat(88),
+        walletAddress
+      })
+
+      expect(createRecoveryWords).toHaveBeenCalledWith(12)
+      expect(createWdkRuntime).toHaveBeenCalledWith(recoveryWords)
+      expect(registerWallet).toHaveBeenCalledWith('sepolia', walletManagerEvm, {
+        provider: 'https://ethereum-sepolia-rpc.publicnode.com/',
+        chainId: 11_155_111,
+        transferMaxFee: 5_000_000_000_000_000n
+      })
+      expect(getAccount).toHaveBeenCalledWith('sepolia')
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(createSigningIdentity).toHaveBeenCalledOnce()
+
+      const stored = JSON.parse(await readFile(join(userData, 'protected', 'role-profile-v2.bin'), 'utf8')) as Record<string, unknown>
+      expect(stored).toMatchObject({
+        version: 2,
+        role: 'referee',
+        recoveryWords,
+        walletAddress
+      })
+    } finally {
+      await rm(userData, { recursive: true, force: true })
+    }
   })
 
   it('persists one immutable local role profile with a main-derived wallet address', async () => {

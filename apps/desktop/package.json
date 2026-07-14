@@ -6,8 +6,11 @@
   "main": "out/main/index.js",
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
+    "test:renderer": "vitest run --config vitest.config.ts src/renderer/src/test",
+    "e2e": "playwright test",
     "typecheck": "tsc -b --pretty false",
-    "build": "electron-vite build"
+    "build": "electron-vite build",
+    "dev": "electron-vite dev"
   },
   "devDependencies": {
     "@matchseal/domain": "0.1.0",
@@ -15,11 +18,24 @@
     "@matchseal/proof": "0.1.0",
     "@matchseal/qvac": "0.1.0",
     "@matchseal/wallet": "0.1.0",
+    "@playwright/test": "1.61.1",
     "@swc/core": "1.15.43",
+    "@testing-library/jest-dom": "6.9.1",
+    "@testing-library/react": "16.3.2",
+    "@testing-library/user-event": "14.6.1",
     "@tetherto/wdk": "1.0.0-beta.14",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "axe-core": "4.12.1",
     "electron": "43.1.0",
     "electron-vite": "5.0.0",
+    "jsdom": "29.1.1",
     "vite": "7.3.6",
     "zod": "4.4.3"
+  },
+  "dependencies": {
+    "lucide-react": "1.24.0",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
   }
 }

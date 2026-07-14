@@ -1,0 +1,144 @@
+{
+  "cues": [
+    {
+      "id": "problem",
+      "scene": "cover",
+      "speech": "Grassroots football still runs on notebooks and chat threads. MatchSeal gives every official the same signed record, even when the connection is weak.",
+      "caption": "Grassroots football still runs on notebooks and chat threads.\nMatchSeal gives every official the same signed record.",
+      "startSeconds": 0.75,
+      "endSeconds": 9.846
+    },
+    {
+      "id": "disclosure",
+      "scene": "console-overview",
+      "speech": "This is the real React renderer using a deterministic demonstration fixture. The banner is explicit: demo data, not chain proof.",
+      "caption": "Real React renderer, deterministic fixture.\nDEMO DATA - NOT CHAIN PROOF.",
+      "startSeconds": 10.296,
+      "endSeconds": 19.08
+    },
+    {
+      "id": "operations",
+      "scene": "console-summary",
+      "speech": "The organizer sees the score, peer convergence, wallet readiness, captain approvals, and every command gate in one operational console.",
+      "caption": "Score, convergence, wallet readiness, approvals,\nand command gates in one operational console.",
+      "startSeconds": 19.53,
+      "endSeconds": 28.941
+    },
+    {
+      "id": "pears",
+      "scene": "console-timeline",
+      "speech": "Pears and Holepunch replace a central MatchSeal server. Authorized peers append to an Auto-base log, while Hyperbee materializes a shared view.",
+      "caption": "Pears + Holepunch replace a central MatchSeal server.\nAutobase log; Hyperbee shared view.",
+      "startSeconds": 29.391,
+      "endSeconds": 38.458
+    },
+    {
+      "id": "offline-gate",
+      "scene": "console-offline",
+      "speech": "If a peer goes offline, local events remain visible, but financial commands lock until all peers converge again.",
+      "caption": "Offline events remain visible.\nFinancial commands lock until peers converge.",
+      "startSeconds": 38.908,
+      "endSeconds": 46.334
+    },
+    {
+      "id": "referee-events",
+      "scene": "console-referee",
+      "speech": "The referee records goals, cards, corrections, incidents, and full time. Role permissions and chained writer history are validated before acceptance.",
+      "caption": "Referee events are role-checked and writer-chained\nbefore entering the canonical record.",
+      "startSeconds": 46.784,
+      "endSeconds": 57.147
+    },
+    {
+      "id": "qvac",
+      "scene": "console-qvac",
+      "speech": "For incidents, cue-vack runs a compact model locally and retrieves project-authored rule summaries. Its structured draft always requires human review.",
+      "caption": "QVAC drafts incidents locally from project rule cards.\nEvery draft requires human review.",
+      "startSeconds": 57.597,
+      "endSeconds": 67.204
+    },
+    {
+      "id": "report-approval",
+      "scene": "console-captain",
+      "speech": "At full time, the referee proposes one canonical report hash. Both captains accept that exact revision, or either captain can open a dispute.",
+      "caption": "Both captains approve the exact report revision,\nor either captain can open a dispute.",
+      "startSeconds": 67.654,
+      "endSeconds": 76.855
+    },
+    {
+      "id": "human-review",
+      "scene": "console-settlement-review",
+      "speech": "Before any financial action, MatchSeal shows the network, vault, recipient, asset, amount, and maximum fee. Nothing broadcasts without human confirmation.",
+      "caption": "Network, vault, recipient, asset, amount, and max fee\nare shown before human confirmation.",
+      "startSeconds": 77.305,
+      "endSeconds": 89.377
+    },
+    {
+      "id": "wdk",
+      "scene": "evidence-technologies",
+      "speech": "Tether double-u dee kay is load-bearing. It derives self-custodial accounts, reads Sepolia, signs typed approvals, quotes transactions, and journals intent before broadcast.",
+      "caption": "Tether WDK owns derivation, Sepolia reads, signing,\ntransaction quotes, and pre-broadcast journaling.",
+      "startSeconds": 89.827,
+      "endSeconds": 102.533
+    },
+    {
+      "id": "sepolia-flow",
+      "scene": "evidence-receipts",
+      "speech": "The public Sepolia golden flow deployed MatchVault, funded one million demo units, proposed a report, and settled the fixed referee fee.",
+      "caption": "Public Sepolia flow: deploy, fund, propose, approve,\nand settle the fixed referee fee.",
+      "startSeconds": 102.983,
+      "endSeconds": 112.335
+    },
+    {
+      "id": "receipts",
+      "scene": "evidence-receipts-detail",
+      "speech": "Eight transactions succeeded and were checked through two distinct R P C hosts. The contract and settlement transaction remain open for inspection.",
+      "caption": "8 successful transactions, checked through 2 distinct RPC hosts.\nContract and settlement remain publicly inspectable.",
+      "startSeconds": 112.785,
+      "endSeconds": 121.592
+    },
+    {
+      "id": "test-token",
+      "scene": "evidence-limitations-token",
+      "speech": "The token is an open-mint test asset, not official U S D T. The script used encrypted local keystores and Foundry cast.",
+      "caption": "Open-mint test token, not official USDT.\nEncrypted local keystores; Foundry cast.",
+      "startSeconds": 122.042,
+      "endSeconds": 129.687
+    },
+    {
+      "id": "source-bindings",
+      "scene": "evidence-raw-proof",
+      "speech": "The evidence site derives cue-vack, Pears, double-u dee kay, Sepolia, and test claims from five digest-bound artifacts instead of hand-written status text.",
+      "caption": "QVAC, Pears, WDK, Sepolia, and test claims\ncome from 5 digest-bound artifacts.",
+      "startSeconds": 130.137,
+      "endSeconds": 141.592
+    },
+    {
+      "id": "honest-boundary",
+      "scene": "evidence-partial",
+      "speech": "Its overall status remains partial because the peer sample and earlier Sepolia run use different report hashes. MatchSeal does not overstate report-bound settlement.",
+      "caption": "Status stays PARTIAL: P2P and Sepolia report hashes differ.\nNo report-bound settlement is overstated.",
+      "startSeconds": 142.042,
+      "endSeconds": 152.057
+    },
+    {
+      "id": "verification",
+      "scene": "evidence-tests",
+      "speech": "Judges can inspect more than seven hundred eighty application tests, forty-nine contract tests, raw proof J S O N, published limitations, and every transaction.",
+      "caption": "780+ application tests, 49 contract tests, raw proof,\npublished limitations, and public transactions.",
+      "startSeconds": 152.507,
+      "endSeconds": 164.274
+    },
+    {
+      "id": "close",
+      "scene": "outro",
+      "speech": "MatchSeal. Sign the match. Settle the people.",
+      "caption": "MatchSeal\nSign the match. Settle the people.",
+      "startSeconds": 164.724,
+      "endSeconds": 168.214
+    }
+  ],
+  "durationSeconds": 169.114,
+  "voice": "Matilda (Premium)",
+  "speakingRate": 172,
+  "workspaceFingerprint": "0x15a814eaeadcea81891591c87117eefbcfcdf7b5aefeb2f6fa9df347790503d7"
+}

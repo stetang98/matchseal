@@ -108,6 +108,7 @@ function manifest(overrides: Partial<ProofManifest> = {}): ProofManifest {
   const base: ProofManifest = {
     schemaVersion: 1 as const,
     generatedAt: '2026-07-12T05:00:00.000Z',
+    sourceEvidence: sourceEvidenceBindings(),
     publicCommit: { status: 'pending' as const },
     dependencies: [
       { name: 'zod', version: '4.4.3', status: 'verified' as const, source: 'package-lock.json' }
@@ -136,6 +137,36 @@ function manifest(overrides: Partial<ProofManifest> = {}): ProofManifest {
     }
   }
   return { ...base, ...overrides }
+}
+
+function sourceEvidenceBindings() {
+  return {
+    qvac: {
+      path: 'proof/qvac-smoke.json',
+      sha256: `0x${'11'.repeat(32)}`,
+      verifiedAt: VERIFIED_AT
+    },
+    pears: {
+      path: 'proof/pears-convergence.json',
+      sha256: `0x${'22'.repeat(32)}`,
+      verifiedAt: VERIFIED_AT
+    },
+    wdk: {
+      path: 'proof/wdk-smoke.json',
+      sha256: `0x${'33'.repeat(32)}`,
+      verifiedAt: VERIFIED_AT
+    },
+    sepolia: {
+      path: 'artifacts/sepolia-golden-flow.json',
+      sha256: `0x${'44'.repeat(32)}`,
+      verifiedAt: VERIFIED_AT
+    },
+    tests: {
+      path: 'proof/test-run.json',
+      sha256: `0x${'55'.repeat(32)}`,
+      verifiedAt: VERIFIED_AT
+    }
+  }
 }
 
 function liveReportFixtureId(overrides: Record<string, unknown> = {}): MatchReport {
@@ -656,6 +687,26 @@ describe('validateReceiptEvidence', () => {
 })
 
 describe('proof manifest truthfulness', () => {
+  it('preserves immutable bindings to every backing evidence artifact', () => {
+    const input = {
+      ...manifest(),
+      sourceEvidence: sourceEvidenceBindings()
+    }
+
+    expect(ProofManifestSchema.parse(input)).toMatchObject({
+      sourceEvidence: sourceEvidenceBindings()
+    })
+  })
+
+  it('keeps overall status partial until a verified settlement receipt is present', () => {
+    const input = verifiedDeploymentManifest({
+      qvac: { status: 'verified', sdkVersion: '1.2.3', modelId: 'local-model', evidenceHash: CODE_HASH },
+      pears: { status: 'verified', hyperswarmVersion: '2.0.0', peerCount: 2, converged: true, reportHash: CODE_HASH }
+    })
+
+    expect(summarizeProof(input).status).toBe('partial')
+  })
+
   it.each([
     { txHash: '0x1234' },
     { chainId: 0 },
@@ -676,7 +727,7 @@ describe('proof manifest truthfulness', () => {
   it('derives a deterministic summary from evidence states', () => {
     const input = manifest({
       qvac: { status: 'verified', sdkVersion: '1.2.3', modelId: 'local-model', evidenceHash: CODE_HASH },
-      pears: { status: 'verified', sdkVersion: '2.0.0', peerCount: 2, converged: true, reportHash: CODE_HASH },
+      pears: { status: 'verified', hyperswarmVersion: '2.0.0', peerCount: 2, converged: true, reportHash: CODE_HASH },
       matchVault: {
         status: 'verified',
         chainId: 11155111,
@@ -725,7 +776,7 @@ describe('proof manifest truthfulness', () => {
       ] as never,
       pears: {
         status: 'verified',
-        sdkVersion: '2.0.0',
+        hyperswarmVersion: '2.0.0',
         peerCount: fixture.peerAcknowledgments.length,
         converged: true,
         reportHash: fixture.reportHash
@@ -796,18 +847,21 @@ describe('proof manifest truthfulness', () => {
     expect(() => ProofManifestSchema.parse(input)).toThrow(/summary/i)
   })
 
-  it('parses the checked-in manifest as honest zero-proof evidence', () => {
+  it('parses the checked-in manifest as verified component evidence with an honest partial overall status', () => {
     const manifestPath = fileURLToPath(new URL('../../../proof/manifest.json', import.meta.url))
     const raw = readFileSync(manifestPath, 'utf8')
     const parsed = ProofManifestSchema.parse(JSON.parse(raw))
 
-    expect(parsed.receipts).toEqual([])
-    expect(parsed.summary.verifiedReceipts).toBe(0)
+    expect(parsed.receipts).toHaveLength(1)
+    expect(parsed.summary.status).toBe('partial')
+    expect(parsed.summary.verifiedReceipts).toBe(1)
     expect(parsed.publicCommit.status).toBe('pending')
-    expect(parsed.qvac.status).toBe('pending')
-    expect(parsed.pears.status).toBe('pending')
-    expect(parsed.matchVault.status).toBe('pending')
-    expect(raw).not.toMatch(/0x[a-fA-F0-9]{40}|0x[a-fA-F0-9]{64}/)
+    expect(parsed.qvac.status).toBe('verified')
+    expect(parsed.pears.status).toBe('verified')
+    expect(parsed.matchVault.status).toBe('verified')
+    expect(parsed.liveFixture?.peerAcknowledgments).toHaveLength(2)
+    expect(parsed.summary.liveProof).toEqual({ qvac: true, pears: true, sepoliaDeployment: true })
+    expect(raw).not.toMatch(/(?:mnemonic|seed phrase|private key|invite secret)/i)
   })
 
   it('accepts a liveFixture proof binding and verified settlement receipt tied to it', () => {
@@ -815,7 +869,7 @@ describe('proof manifest truthfulness', () => {
     const input = manifest({
       pears: {
         status: 'verified',
-        sdkVersion: '2.0.0',
+        hyperswarmVersion: '2.0.0',
         peerCount: fixture.peerAcknowledgments.length,
         converged: true,
         reportHash: fixture.reportHash
@@ -1629,7 +1683,7 @@ describe('exportPublicProof', () => {
     const input = manifest({
       pears: {
         status: 'verified',
-        sdkVersion: '2.0.0',
+        hyperswarmVersion: '2.0.0',
         peerCount: fixture.peerAcknowledgments.length,
         converged: true,
         reportHash: fixture.reportHash

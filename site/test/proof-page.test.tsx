@@ -13,6 +13,13 @@ function manifest(overrides: Partial<SiteProofManifest> = {}): SiteProofManifest
   return {
     schemaVersion: 1,
     generatedAt: '2026-07-12T05:00:00.000Z',
+    sourceEvidence: {
+      qvac: { path: 'proof/qvac-smoke.json', sha256: hashA, verifiedAt: '2026-07-12T05:00:00.000Z' },
+      pears: { path: 'proof/pears-convergence.json', sha256: hashA, verifiedAt: '2026-07-12T05:00:00.000Z' },
+      wdk: { path: 'proof/wdk-smoke.json', sha256: hashA, verifiedAt: '2026-07-12T05:00:00.000Z' },
+      sepolia: { path: 'artifacts/sepolia-golden-flow.json', sha256: hashA, verifiedAt: '2026-07-12T05:00:00.000Z' },
+      tests: { path: 'proof/test-run.json', sha256: hashA, verifiedAt: '2026-07-12T05:00:00.000Z' }
+    },
     publicCommit: { status: 'pending' },
     dependencies: [
       {
@@ -84,7 +91,7 @@ function verifiedManifest(): SiteProofManifest {
     },
     pears: {
       status: 'verified',
-      sdkVersion: '2.0.0',
+      hyperswarmVersion: '2.0.0',
       peerCount: 2,
       converged: true,
       reportHash: hashB
@@ -232,13 +239,27 @@ describe('ProofPage', () => {
 
   it('reverts a reviewed capture to explicit unavailable disclosure when the image fails to load', () => {
     render(<ProofPage manifest={manifest()} media={verifiedMedia} />)
-    const capture = screen.getByAltText('Real MatchSeal desktop console capture')
+    const capture = screen.getByAltText('Synthetic MatchSeal renderer-fixture capture')
 
     fireEvent.error(capture)
 
     expect(screen.getByRole('heading', { name: 'Live console capture unavailable' })).toBeVisible()
     expect(screen.getByText(/reviewed console capture could not be loaded/i)).toBeVisible()
+    expect(screen.queryByAltText('Synthetic MatchSeal renderer-fixture capture')).not.toBeInTheDocument()
+  })
+
+  it('labels the reviewed image as a synthetic renderer fixture rather than packaged-app proof', () => {
+    render(<ProofPage manifest={manifest()} media={verifiedMedia} />)
+
+    expect(screen.getByAltText('Synthetic MatchSeal renderer-fixture capture')).toBeVisible()
+    expect(screen.getAllByText(/not a packaged Electron capture or chain execution proof/i).length).toBeGreaterThan(0)
     expect(screen.queryByAltText('Real MatchSeal desktop console capture')).not.toBeInTheDocument()
+  })
+
+  it('discloses that a verified deployment receipt is not a report-bound settlement receipt', () => {
+    render(<ProofPage manifest={verifiedManifest()} media={defaultMediaConfig} />)
+
+    expect(screen.getByText(/no report-bound verified settlement receipt is published/i)).toBeVisible()
   })
 
   it('renders verified evidence without inventing missing links', () => {

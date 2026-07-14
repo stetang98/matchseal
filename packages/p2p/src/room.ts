@@ -43,6 +43,7 @@ import {
   openMatchView,
   readMaterializedState,
   serializeFixture,
+  PeerAcknowledgmentSchema,
   type AdmittedWriter,
   type MatchView,
   type MaterializedState,
@@ -157,9 +158,14 @@ export interface RoomAllocationLifecycle {
 
 export interface InviteOptions { readonly role: Exclude<MatchRole, 'organizer'>; readonly expiresAt: number }
 
+export type RoomNetworkStatus = 'connecting' | 'online' | 'offline'
+
 export interface RoomSnapshot {
   readonly fixtureId: string
   readonly peerId: string
+  readonly networkStatus: RoomNetworkStatus
+  readonly connectedPeerCount: number
+  readonly connectionEpoch: string
   readonly writerId: string
   readonly admittedWriters: readonly AdmittedWriter[]
   readonly eventCount: number
@@ -174,7 +180,12 @@ export interface RoomSnapshot {
   readonly maxLamportTime: number
   readonly peerAcknowledgments: readonly PeerAcknowledgment[]
   readonly peerAckCount: number
+  readonly freshPeerAckCount: number
   readonly converged: boolean
+}
+
+interface AckFreshnessBaseline {
+  readonly nonces: ReadonlyMap<string, string>
 }
 
 type EventDraft = MatchEvent extends infer Event
@@ -371,6 +382,11 @@ export class MatchRoom {
   readonly #swarmIdentity: Buffer
   readonly #testHooks: CreateRoomOptions['testHooks']
   #swarm: Hyperswarm | null = null
+  #networkStatus: RoomNetworkStatus = 'offline'
+  #ackNonce = randomBytes(16).toString('hex')
+  #connectionEpoch = randomBytes(16).toString('hex')
+  #ackFreshnessBaseline: AckFreshnessBaseline | null = null
+  #lastAckState: { readonly convergenceHash: string; readonly acknowledgments: readonly PeerAcknowledgment[] } | null = null
   #closed = false
   #networkError: Error | null = null
   #pendingAdmission: AdmissionRequest | null
@@ -601,8 +617,8 @@ export class MatchRoom {
     if (options.acknowledgeLocalWriter === false) return snapshot
     const localWriter = snapshot.admittedWriters.find(({ writerKey }) => writerKey === snapshot.writerId)
     const localAck = snapshot.peerAcknowledgments.find(({ writerKey }) => writerKey === snapshot.writerId)
-    if (localWriter !== undefined && localAck === undefined) {
-      await this.#base.append({ kind: 'ack', convergenceHash: snapshot.convergenceHash })
+    if (localWriter !== undefined && localAck?.nonce !== this.#ackNonce) {
+      await this.#base.append({ kind: 'ack', convergenceHash: snapshot.convergenceHash, nonce: this.#ackNonce })
       await refreshBaseView(this.#base)
       snapshot = await this.#readSnapshot()
     }
@@ -632,15 +648,37 @@ export class MatchRoom {
       gte: `ack/${convergenceHash}/`,
       lt: `ack/${convergenceHash}0`
     })) {
-      const parsed = entry.value as PeerAcknowledgment
-      if (parsed.convergenceHash === convergenceHash && admittedKeys.has(parsed.writerKey)) peerAcknowledgments.push(parsed)
+      const parsed = PeerAcknowledgmentSchema.safeParse(entry.value)
+      if (parsed.success && parsed.data.convergenceHash === convergenceHash && admittedKeys.has(parsed.data.writerKey)) {
+        peerAcknowledgments.push(parsed.data)
+      }
     }
     peerAcknowledgments.sort((left, right) => Buffer.compare(Buffer.from(left.writerKey, 'hex'), Buffer.from(right.writerKey, 'hex')))
     const distinctWriterCount = admittedKeys.size
     const peerAckCount = new Set(peerAcknowledgments.map(({ writerKey }) => writerKey)).size
+    const connectedPeerCount = this.#swarm?.connections.size ?? 0
+    if (this.#swarm !== null) {
+      if (connectedPeerCount > 0) this.#networkStatus = 'online'
+      else if (this.#networkStatus === 'online') {
+        this.#captureAckBaseline(convergenceHash, peerAcknowledgments)
+        this.#networkStatus = 'offline'
+      }
+    }
+    const baseline = this.#ackFreshnessBaseline
+    const freshPeerAckCount = baseline === null
+      ? peerAckCount
+      : new Set(peerAcknowledgments
+          .filter((acknowledgment) => baseline.nonces.get(
+            `${acknowledgment.convergenceHash}/${acknowledgment.writerKey}`
+          ) !== acknowledgment.nonce)
+          .map((acknowledgment) => acknowledgment.writerKey)).size
+    this.#lastAckState = { convergenceHash, acknowledgments: peerAcknowledgments }
     return {
       fixtureId: fixture.fixtureId,
       peerId: this.#swarm?.keyPair.publicKey.toString('hex') ?? 'disconnected',
+      networkStatus: this.#networkStatus,
+      connectedPeerCount,
+      connectionEpoch: this.#connectionEpoch,
       writerId: this.#base.local.key.toString('hex'),
       admittedWriters,
       eventCount: materialized.events.length,
@@ -655,7 +693,32 @@ export class MatchRoom {
       maxLamportTime: materialized.maxLamportTime,
       peerAcknowledgments,
       peerAckCount,
-      converged: distinctWriterCount >= 2 && peerAckCount >= 2 && peerAckCount >= distinctWriterCount
+      freshPeerAckCount,
+      converged: this.#networkStatus === 'online' && distinctWriterCount >= 2 && peerAckCount >= 2 &&
+        peerAckCount >= distinctWriterCount && freshPeerAckCount >= distinctWriterCount
+    }
+  }
+
+  #captureAckBaseline(convergenceHash: string, acknowledgments: readonly PeerAcknowledgment[]): void {
+    this.#ackFreshnessBaseline = {
+      nonces: new Map(acknowledgments.map(({ writerKey, nonce }) => [`${convergenceHash}/${writerKey}`, nonce]))
+    }
+  }
+
+  async #capturePersistedAckBaseline(): Promise<void> {
+    const nonces = new Map<string, string>()
+    for await (const entry of this.#base.view.createReadStream({ gte: 'ack/', lt: 'ack0' })) {
+      const parsed = PeerAcknowledgmentSchema.safeParse(entry.value)
+      if (parsed.success) {
+        nonces.set(`${parsed.data.convergenceHash}/${parsed.data.writerKey}`, parsed.data.nonce)
+      }
+    }
+    this.#ackFreshnessBaseline = { nonces }
+  }
+
+  #captureLastAckBaseline(): void {
+    if (this.#lastAckState !== null) {
+      this.#captureAckBaseline(this.#lastAckState.convergenceHash, this.#lastAckState.acknowledgments)
     }
   }
 
@@ -1055,8 +1118,10 @@ export class MatchRoom {
   }
 
   async disconnect(): Promise<void> {
+    this.#captureLastAckBaseline()
     const swarm = this.#swarm
     this.#swarm = null
+    this.#networkStatus = 'offline'
     if (swarm !== null) await swarm.destroy()
     this.#networkError = null
   }
@@ -1064,13 +1129,26 @@ export class MatchRoom {
   async reconnect(): Promise<void> {
     this.#assertOpen()
     if (this.#swarm !== null) return
+    await refreshBaseView(this.#base)
+    await this.#capturePersistedAckBaseline()
     const swarm = new Hyperswarm({
       ...(this.#bootstrap.length === 0 ? {} : { bootstrap: this.#bootstrap }),
       seed: this.#swarmIdentity
     })
+    this.#networkStatus = 'connecting'
     this.#networkError = null
-    swarm.on('error', (error) => { this.#networkError = error })
+    swarm.on('error', (error) => {
+      this.#networkError = error
+      if (this.#swarm === swarm && swarm.connections.size === 0) this.#networkStatus = 'offline'
+    })
     swarm.on('connection', (connection) => {
+      if (this.#swarm !== swarm) return
+      if (swarm.connections.size === 1) {
+        this.#captureLastAckBaseline()
+        this.#connectionEpoch = randomBytes(16).toString('hex')
+      }
+      this.#ackNonce = randomBytes(16).toString('hex')
+      this.#networkStatus = 'online'
       connection.on('error', () => {})
       let admissionMessage: { send(request: unknown): boolean } | undefined
       const channel = Protomux.from(connection).createChannel({
@@ -1101,6 +1179,7 @@ export class MatchRoom {
     this.#closePromise = (async () => {
       const swarm = this.#swarm
       this.#swarm = null
+      this.#networkStatus = 'offline'
       if (swarm !== null) await Promise.allSettled([swarm.destroy()])
       await Promise.allSettled([this.#base.close()])
       await Promise.allSettled([this.#store.close()])

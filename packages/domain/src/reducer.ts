@@ -2,11 +2,11 @@ import { Buffer } from 'node:buffer'
 import { canonicalBytes, canonicalizeEvents, computeContentRevisionHash } from './canonical.js'
 import {
   FixtureSchema,
+  isCorrectableMatchEventType,
   isMatchContentEvent,
   MatchEventSchema,
   type Fixture,
-  type MatchEvent,
-  type MatchEventType
+  type MatchEvent
 } from './events.js'
 import { signerIdentitiesEqual } from './identity.js'
 import { validateEventForRole } from './policy.js'
@@ -50,14 +50,6 @@ export interface FixtureState {
 export type SettlementReadiness =
   | { readonly ready: true; readonly reportHash: string }
   | { readonly ready: false }
-
-const matchContentEventTypes = new Set<MatchEventType>([
-  'goal',
-  'yellowCard',
-  'redCard',
-  'substitution',
-  'incident'
-])
 
 function isEffectiveEvent(event: MatchEvent, supersededEventIds: ReadonlySet<string>): boolean {
   return event.writerRole === 'referee' &&
@@ -211,7 +203,7 @@ function validateTransition(event: MatchEvent, state: FixtureState): void {
       if (target === undefined) {
         throw new Error('CORRECTION_TARGET_UNKNOWN')
       }
-      if (!matchContentEventTypes.has(target.eventType)) {
+      if (!isCorrectableMatchEventType(target.eventType)) {
         throw new Error('CORRECTION_TARGET_FORBIDDEN')
       }
       break

@@ -1,0 +1,53 @@
+{
+  "version": "v2",
+  "output": "matchseal-demo-v2.mp4",
+  "sha256": "1d29cbc957f6e021124805b74e7039eeb4f4d27eef448348274df21a0561dc14",
+  "workspaceFingerprint": "0xdfbc87e557cd88d55a3eaf40122b6f64a4b1228a3e28d8a6c84815954fd84a7c",
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "90cea6cd052f7dfb44fadb701e98fd00e231dca0890eb4d75c1489548f59d069",
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "8f27efde7eafb5e80a4c942aacdfc29f2310eb76a210be630b1408f42e789356",
+    "audioQc": "7458ae121d8d453ec2c5dbd60f00587eaf0237ecbd6db6399e7d8bc9e8d3af45",
+    "publicProof": "5e4f08857d2542a660b15132db907ffe3a6714e12c2b9ad5fdee32b33c305cad",
+    "distProof": "5e4f08857d2542a660b15132db907ffe3a6714e12c2b9ad5fdee32b33c305cad",
+    "distIndex": "2f5e50513ba0d234d0b397750e1c4863f7221e4f1255275409b66f008cfe3465",
+    "consoleCapture": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "capture": "49e6b9d0db0078d00aec8a5738eecaed80611eb4054eb0ec4df9600f2007662f",
+    "captureQc": "90a05865eb5a611efc148b2984758a79d6bc52166f2332483efb1fa12466f235"
+  },
+  "plannedDurationSeconds": 169.114,
+  "finalDurationSeconds": 169.114,
+  "sourceVideoDurationSeconds": 169.68,
+  "sourceAudioDurationSeconds": 169.115375,
+  "checks": {
+    "withinThreeMinutes": true,
+    "durationMatchesTimeline": true,
+    "fullHd": true,
+    "h264": true,
+    "aac": true
+  },
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "h264",
+      "codec_type": "video",
+      "width": 1920,
+      "height": 1080,
+      "r_frame_rate": "30/1"
+    },
+    {
+      "index": 1,
+      "codec_name": "aac",
+      "codec_type": "audio",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0"
+    }
+  ],
+  "format": {
+    "duration": "169.114000",
+    "size": "15286006"
+  }
+}

@@ -13,7 +13,7 @@
     "site"
   ],
   "scripts": {
-    "test": "vitest run && npm test --workspace @matchseal/desktop",
+    "test": "node scripts/test-with-proof.mjs",
     "proof:build": "node scripts/build-proof.mjs",
     "site:test": "npm test --workspace @matchseal/evidence-site",
     "site:typecheck": "npm run typecheck --workspace @matchseal/evidence-site",
@@ -25,7 +25,18 @@
     "verify:p2p": "tsx scripts/p2p-verify.mjs",
     "verify:qvac": "vitest run packages/qvac && tsc -p packages/qvac/tsconfig.json --pretty false",
     "verify:wdk": "vitest run packages/wallet && tsc -p packages/wallet/tsconfig.json --pretty false && node scripts/wdk-smoke.mjs",
-    "check": "npm run check:runtime && npm run proof:build && npm run site:test && npm run site:typecheck && npm run test && npm run typecheck && npm run site:build && npm run review:secrets"
+    "verify:evidence": "npm run verify:p2p && node scripts/qvac-smoke.mjs && node scripts/wdk-smoke.mjs",
+    "contracts:test": "forge test --root contracts",
+    "anvil:golden": "bash scripts/anvil-golden-flow.sh",
+    "sepolia:golden": "bash scripts/sepolia-golden-flow.sh",
+    "sepolia:preflight": "MATCHSEAL_PREFLIGHT_ONLY=1 bash scripts/sepolia-golden-flow.sh",
+    "sepolia:prepare": "MATCHSEAL_PREPARE_ONLY=1 bash scripts/sepolia-golden-flow.sh",
+    "desktop:e2e": "npm run e2e --workspace @matchseal/desktop",
+    "demo:audio": "node scripts/demo-audio.mjs",
+    "demo:capture": "node scripts/demo-capture.mjs",
+    "demo:render": "node scripts/demo-render.mjs",
+    "demo:build": "npm test && npm run proof:build && npm run site:build && npm run demo:audio && npm run demo:capture && npm run demo:render",
+    "check": "npm run check:runtime && npm run verify:evidence && npm run test && npm run typecheck && npm run site:typecheck && npm run contracts:test && npm run proof:build && npm run site:build && npm run review:secrets"
   },
   "devDependencies": {
     "@types/node": "24.10.4",

@@ -9,6 +9,7 @@ const knownFakeSecretValues = new Set(['MATCHSEAL_FAKE_SECRET_VALUE'])
 const envFile = /(?:^|\/)\.env(?:\.[^/]+)?$/
 const walletFile = /(?:^|\/)(?:id_rsa|keystore(?:\.[^/]+)?|wallet(?:\.[^/]+)?|[^/]+\.(?:pem|key|seed|mnemonic))$/i
 const sensitiveFilename = /(?:^|\/)[^/]*(?:private[_-]?key|secret[_-]?key|seed|mnemonic|api[_-]?key)[^/]*$/i
+const githubWorkflow = /^\.github\/workflows\/[^/]+\.ya?ml$/
 const secretAssignment = /\b((?:(?:api[_-]?key|private[_-]?key|secret[_-]?key|invite[_-]?key|mnemonic)|(?:[a-z][a-z0-9_-]*(?:api[_-]?key|private[_-]?key|secret[_-]?key|invite[_-]?key|mnemonic|seed(?:[_-]?phrase)?|token))))\s*[:=]\s*([^\r\n]+)/gi
 const seedPhraseAssignment = /\bseed phrase\s*[:=]\s*([^\r\n]+)/gi
 const privateKeyBlock = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i
@@ -38,6 +39,10 @@ function assignmentKind(name) {
   return 'seed_phrase'
 }
 
+function isKnownSafeConfigurationAssignment(file, name, value) {
+  return githubWorkflow.test(file) && name === 'id-token' && value === 'write'
+}
+
 const findings = []
 
 for (const file of trackedFiles()) {
@@ -59,7 +64,8 @@ for (const file of trackedFiles()) {
   for (const match of content.matchAll(secretAssignment)) {
     const [, name, rawValue] = match
     const value = assignedValue(rawValue)
-    if (!isKnownFakeFixtureValue(normalized, content, value)) {
+    if (!isKnownFakeFixtureValue(normalized, content, value) &&
+      !isKnownSafeConfigurationAssignment(normalized, name, value)) {
       findings.push({ file: normalized, kind: assignmentKind(name) })
     }
   }

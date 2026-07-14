@@ -11,6 +11,7 @@ export {
   MatchRoleSchema,
   isMatchContentEvent,
   isMatchContentEventType,
+  isCorrectableMatchEventType,
   type Fixture,
   type MatchEvent,
   type MatchEventType,

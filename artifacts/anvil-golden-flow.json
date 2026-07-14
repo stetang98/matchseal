@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "provenance": "local-anvil-only",
+  "isPublicTestnet": false,
+  "generatedAt": "2026-07-13T06:09:32Z",
+  "chainId": 31337,
+  "contracts": {
+    "tokenAddress": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "vaultAddress": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "runtimeCodeHash": "0xaf7b129eb1f017710191ca6dcf9df64e80bbe7dc37b0e20fd50b1dfe4a736b78"
+  },
+  "participants": {
+    "organizer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "referee": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "homeCaptain": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    "awayCaptain": "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+  },
+  "fixture": {
+    "fixtureId": "0x1f25e16058c33ede56de803e90ac9136256d8249006ac1c953bfedabdb1a2094",
+    "fixtureConfigHash": "0x2701aeb4b10681ba60bf9fbc44a04db13fa1dc592fe433e947222a6932a40e53",
+    "reportHash": "0xb8340a1b1ed1c9b5231ef9f5dcd489f02e404453c73e19a7dd0266940cb9b860",
+    "reasonHash": "0x7c441620b29f761a3ce99c69188a775c50f7ba321d215d083e085b3bf3b70c66",
+    "feeUnits": 1000000,
+    "disputeDeadline": 1783926570,
+    "resolutionDeadline": 1783930170
+  },
+  "transactions": {
+    "tokenDeploy": {
+      "transactionHash": "0xf661f7cca39744676af0dd91aebaedffdc9435baea0885765245be043043ef1d",
+      "status": "0x1",
+      "blockHash": "0xa08d8e25568fee35ad2f1782c20db79f28810b6b05e57cca06c9659a77373ee7",
+      "blockNumber": "0x1",
+      "gasUsed": "0x7c024",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": null,
+      "contractAddress": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+    },
+    "vaultDeploy": {
+      "transactionHash": "0x407fb522310dfc55fae7eefa8109364b4af56d98b66aff02602567ca18bece1c",
+      "status": "0x1",
+      "blockHash": "0x9d465dae0046eb0936e88d2c58c7998a6146e2047b4b5b507e00e7a404469621",
+      "blockNumber": "0x2",
+      "gasUsed": "0x21eb51",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": null,
+      "contractAddress": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512"
+    },
+    "mint": {
+      "transactionHash": "0x1198d57dd2dc68d83c79708759ac9627259f45d6b656f92260d8ba7971dda5e0",
+      "status": "0x1",
+      "blockHash": "0xdc1a6ce3ad26c1d94f5e27d501e99d8c003df9739e6dbc2abcee856f501d1d0c",
+      "blockNumber": "0x3",
+      "gasUsed": "0x10b1b",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "contractAddress": null
+    },
+    "approve": {
+      "transactionHash": "0xca09cd14f2a774708de93fabbf2ad33ca53feff31a5b1c3bc2633c0e317cbf0e",
+      "status": "0x1",
+      "blockHash": "0x47886cbfe4e5c7320e80bf99045739ed72c70696a5c7e26343447da871185678",
+      "blockNumber": "0x4",
+      "gasUsed": "0xb4fa",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "contractAddress": null
+    },
+    "fund": {
+      "transactionHash": "0xb3afceb8a790ef0d8be0a9042e970ddab65b272c6a14950001e8afe27c4b8d97",
+      "status": "0x1",
+      "blockHash": "0x947caa7e01ca0893619e3d5344aecff5cf19447ff111c36259ff905dd4174f00",
+      "blockNumber": "0x5",
+      "gasUsed": "0x13d1e",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "contractAddress": null
+    },
+    "proposeReport": {
+      "transactionHash": "0x860166e330da2497bceffc47572fea8138a9cd16d440922b1eb28776fca46b2d",
+      "status": "0x1",
+      "blockHash": "0x7f5c75e3cb22f405107bb6106d9e5bd31b4590cafba59c9b9d08256cee396df8",
+      "blockNumber": "0x6",
+      "gasUsed": "0xbd1e",
+      "from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+      "to": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "contractAddress": null
+    },
+    "openDispute": {
+      "transactionHash": "0xcdfa270586a844970ad155a64103b4683040f8827d9d6a598871bf4fcd597bf6",
+      "status": "0x1",
+      "blockHash": "0x681202e4058100b09c35288aea150cf22bc34755afc60efd433ad4b1e7ab376e",
+      "blockNumber": "0x7",
+      "gasUsed": "0x7cf1",
+      "from": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+      "to": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "contractAddress": null
+    },
+    "resolveDispute": {
+      "transactionHash": "0x97e1df50e3ae9e995d845daa4e3c726a3288be62e2a0cf5834bb9e297bfd2812",
+      "status": "0x1",
+      "blockHash": "0x23be933022c7a0d67d0a0d0567845e1510d1a282043a74a5509452cbb0cc4764",
+      "blockNumber": "0x9",
+      "gasUsed": "0x10fda",
+      "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "to": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "contractAddress": null
+    }
+  },
+  "finalState": {
+    "funded": true,
+    "disputed": true,
+    "settled": true,
+    "refunded": false,
+    "refereeTokenBalance": 1000000,
+    "vaultTokenBalance": 0
+  }
+}

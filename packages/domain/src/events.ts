@@ -242,10 +242,18 @@ const MatchContentEventTypes = new Set<MatchEventType>([
   'incident'
 ])
 
+const CorrectableMatchEventTypes = new Set<MatchEventType>([
+  'goal', 'yellowCard', 'redCard', 'substitution', 'incident'
+])
+
 export function isMatchContentEventType(eventType: MatchEventType): boolean {
   return MatchContentEventTypes.has(eventType)
 }
 
 export function isMatchContentEvent(event: MatchEvent): boolean {
   return isMatchContentEventType(event.eventType)
+}
+
+export function isCorrectableMatchEventType(eventType: MatchEventType): boolean {
+  return CorrectableMatchEventTypes.has(eventType)
 }

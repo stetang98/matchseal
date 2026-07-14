@@ -1,0 +1,54 @@
+{
+  "version": "v3",
+  "output": "matchseal-demo-v3.mp4",
+  "sha256": "0531a62ec67236eb666c65c1cf53d5cbec522e4054d114f2c4189c5ad075f9a7",
+  "workspaceFingerprint": "0x15a814eaeadcea81891591c87117eefbcfcdf7b5aefeb2f6fa9df347790503d7",
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "6d31686d389c1caae302dfe27891e422dbe58ba0624dc2582cdc0421c403ffcc",
+    "siteDistTree": "bc7a452bff45065bbd860879dc0c364040b5efc0f7d0daad6f16b77b39428151",
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "a5fae2e3fd4426e62a31c37e31f1373ea6fad3f858ca7fcd6ecdc4b0627d24fc",
+    "audioQc": "464f99144dd020fd231ee04053bb17a92f7e5972d42eb5067c46d01f7c2aebc4",
+    "publicProof": "e087dee2bf91fd2c1420bf3c4a4b4ae64b00e58457c7eb992431b0402b174d47",
+    "distProof": "e087dee2bf91fd2c1420bf3c4a4b4ae64b00e58457c7eb992431b0402b174d47",
+    "distIndex": "a0ea72d5028c74c96433391b7153291a32d1a8dc3c1f9dc26fb4c55671f49884",
+    "consoleCapture": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "capture": "38260e9b008fafc4966ce961829f395b036b7feca110b6619cf5a5478774e60a",
+    "captureQc": "9e918b962fff20550020c75f302df5f9f73d55e1529f486b7f66058293164dbd"
+  },
+  "plannedDurationSeconds": 169.114,
+  "finalDurationSeconds": 169.114,
+  "sourceVideoDurationSeconds": 169.68,
+  "sourceAudioDurationSeconds": 169.115375,
+  "checks": {
+    "withinThreeMinutes": true,
+    "durationMatchesTimeline": true,
+    "fullHd": true,
+    "h264": true,
+    "aac": true
+  },
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "h264",
+      "codec_type": "video",
+      "width": 1920,
+      "height": 1080,
+      "r_frame_rate": "30/1"
+    },
+    {
+      "index": 1,
+      "codec_name": "aac",
+      "codec_type": "audio",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0"
+    }
+  ],
+  "format": {
+    "duration": "169.114000",
+    "size": "15301649"
+  }
+}

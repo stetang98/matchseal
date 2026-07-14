@@ -1,0 +1,103 @@
+import { Activity, List, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+
+import type { WorkspaceSnapshot } from '../../shared/contracts.js'
+import { ActionInspector } from './components/ActionInspector.js'
+import { EventTimeline } from './components/EventTimeline.js'
+import { FixtureEntry } from './components/FixtureEntry.js'
+import { MatchSummary } from './components/MatchSummary.js'
+import { UtilityBar } from './components/UtilityBar.js'
+import type { MatchSealBridge } from './state/types.js'
+import { useMatchSeal } from './state/useMatchSeal.js'
+
+type Panel = 'summary' | 'timeline' | 'actions'
+const panelOrder: readonly Panel[] = ['summary', 'timeline', 'actions']
+
+export function App({
+  bridge,
+  initialWorkspace,
+  provenance = 'live'
+}: {
+  readonly bridge: MatchSealBridge
+  readonly initialWorkspace?: WorkspaceSnapshot
+  readonly provenance?: 'live' | 'synthetic'
+}) {
+  const state = useMatchSeal(bridge)
+  const [activePanel, setActivePanel] = useState<Panel>('timeline')
+  const [exportNotice, setExportNotice] = useState<string | null>(null)
+  const tabRefs = useRef<Record<Panel, HTMLButtonElement | null>>({ summary: null, timeline: null, actions: null })
+
+  useEffect(() => {
+    if (initialWorkspace !== undefined) state.adoptWorkspace(initialWorkspace)
+  }, [initialWorkspace, state.adoptWorkspace])
+
+  const workspace = state.workspace
+  if (workspace === null) {
+    return (
+      <>
+        <FixtureEntry bridge={bridge} busy={state.busy} onWorkspace={state.runSetup} />
+        {state.error !== null && <div className="global-alert" role="alert">{state.error}</div>}
+      </>
+    )
+  }
+
+  const exportProof = async () => {
+    let notice: string | null = null
+    const completed = await state.runSafeAction(async () => {
+      const result = await bridge.exportProof({ fixtureId: workspace.fixture.fixtureId })
+      notice = result.canceled ? 'Proof export canceled.' : `Proof exported: ${result.fileName} - ${result.verifiedReceiptCount} verified receipt(s).`
+    })
+    if (completed) setExportNotice(notice)
+  }
+
+  const tabs: ReadonlyArray<{ readonly id: Panel; readonly label: string; readonly icon: React.ReactNode }> = [
+    { id: 'summary', label: 'Summary', icon: <Activity aria-hidden="true" size={16} /> },
+    { id: 'timeline', label: 'Timeline', icon: <List aria-hidden="true" size={16} /> },
+    { id: 'actions', label: 'Actions', icon: <SlidersHorizontal aria-hidden="true" size={16} /> }
+  ]
+  const moveTab = (event: React.KeyboardEvent<HTMLButtonElement>, current: Panel) => {
+    const currentIndex = panelOrder.indexOf(current)
+    const nextIndex = event.key === 'ArrowRight' ? (currentIndex + 1) % panelOrder.length
+      : event.key === 'ArrowLeft' ? (currentIndex - 1 + panelOrder.length) % panelOrder.length
+        : event.key === 'Home' ? 0 : event.key === 'End' ? panelOrder.length - 1 : -1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const next = panelOrder[nextIndex]
+    if (next === undefined) return
+    setActivePanel(next)
+    tabRefs.current[next]?.focus()
+  }
+
+  return (
+    <div className="app-shell" data-provenance={provenance}>
+      {provenance === 'synthetic' && <div className="demo-banner">DEMO DATA - NOT CHAIN PROOF</div>}
+      <UtilityBar workspace={workspace} onExport={() => void exportProof()} exportDisabled={state.busy} />
+      <nav className="mobile-tabs" role="tablist" aria-label="Match workspace">
+        {tabs.map((tab) => <button
+          key={tab.id}
+          ref={(element) => { tabRefs.current[tab.id] = element }}
+          type="button"
+          role="tab"
+          tabIndex={activePanel === tab.id ? 0 : -1}
+          aria-selected={activePanel === tab.id}
+          aria-controls={`panel-${tab.id}`}
+          onClick={() => setActivePanel(tab.id)}
+          onKeyDown={(event) => moveTab(event, tab.id)}
+        >{tab.icon}{tab.label}</button>)}
+      </nav>
+      {state.error !== null && <div className="global-alert" role="alert">{state.error}</div>}
+      {exportNotice !== null && <div className="export-notice" role="status">{exportNotice}</div>}
+      <main className="workspace-grid" aria-label="Official match workspace">
+        <div id="panel-summary" className={`workspace-panel panel-summary ${activePanel === 'summary' ? 'panel-active' : ''}`} role="tabpanel" aria-label="Summary">
+          <MatchSummary workspace={workspace} />
+        </div>
+        <div id="panel-timeline" className={`workspace-panel panel-timeline ${activePanel === 'timeline' ? 'panel-active' : ''}`} role="tabpanel" aria-label="Timeline">
+          <EventTimeline workspace={workspace} />
+        </div>
+        <div id="panel-actions" className={`workspace-panel panel-actions ${activePanel === 'actions' ? 'panel-active' : ''}`} role="tabpanel" aria-label="Actions">
+          <ActionInspector workspace={workspace} bridge={bridge} busy={state.busy} onCommand={state.runCommand} onSafeAction={state.runSafeAction} />
+        </div>
+      </main>
+    </div>
+  )
+}

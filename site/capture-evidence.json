@@ -1,6 +1,17 @@
 {
   "schemaVersion": 1,
   "consoleCapture": {
-    "status": "pending"
+    "status": "verified",
+    "fileName": "matchseal-console-v1.png",
+    "reviewedSha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018",
+    "review": {
+      "method": "manual-visual-qa",
+      "reviewedAt": "2026-07-13T14:27:05.000Z",
+      "reviewedBy": "Ste Tang (@Stetang3438)"
+    },
+    "source": {
+      "kind": "synthetic-renderer-fixture-playwright",
+      "capturedAt": "2026-07-13T01:51:12.000Z"
+    }
   }
 }

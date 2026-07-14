@@ -2,6 +2,7 @@ import {
   IPC_CHANNELS,
   RendererEventSchema,
   parseIpcRequest,
+  parseIpcResponse,
   sanitizeError,
   type CommandChannel,
   type IpcResult,
@@ -92,7 +93,7 @@ export function registerMatchSealIpc(
       try {
         const parsed = parseIpcRequest(channel, payload)
         const value = await services[method](parsed)
-        return { ok: true, value }
+        return { ok: true, value: parseIpcResponse(channel, value) }
       } catch (error) {
         return { ok: false, error: sanitizeError(error) }
       }
@@ -146,7 +147,7 @@ export function registerMatchSealIpc(
       }
 
       subscription.leases.add(subscriptionId)
-      return { ok: true, value: { subscriptionId } }
+      return { ok: true, value: parseIpcResponse(IPC_CHANNELS.subscribe, { subscriptionId }) }
     } catch (error) {
       return { ok: false, error: sanitizeError(error) }
     }
@@ -159,7 +160,7 @@ export function registerMatchSealIpc(
     try {
       const parsed = parseIpcRequest(IPC_CHANNELS.releaseSubscription, payload)
       subscription?.release(parsed.subscriptionId)
-      return { ok: true, value: { released: true } }
+      return { ok: true, value: parseIpcResponse(IPC_CHANNELS.releaseSubscription, { released: true }) }
     } catch (error) {
       return { ok: false, error: sanitizeError(error) }
     }

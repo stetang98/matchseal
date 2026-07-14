@@ -19,6 +19,7 @@ export {
   QvacEvidenceSchema,
   ReceiptEvidenceSchema,
   SEPOLIA_CHAIN_ID,
+  SourceEvidenceSchema,
   TestEvidenceSchema,
   summarizeProof,
   type LiveFixtureEvidence,

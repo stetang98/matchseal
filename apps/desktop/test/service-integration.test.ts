@@ -39,6 +39,24 @@ afterEach(async () => {
   await Promise.allSettled(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
+async function waitForConverged(
+  manager: DesktopServiceManager,
+  fixtureId: string,
+  peers: readonly MatchRoom[] = [],
+  label = 'unspecified'
+): Promise<void> {
+  let lastSync: Awaited<ReturnType<DesktopServiceManager['getSnapshot']>>['sync'] | null = null
+  try {
+    await vi.waitFor(async () => {
+      await Promise.all(peers.map(async (peer) => peer.snapshot()))
+      lastSync = (await manager.getSnapshot({ fixtureId })).sync
+      expect(lastSync.phase).toBe('converged')
+    }, { timeout: 5_000, interval: 20 })
+  } catch {
+    throw new Error(`CONVERGENCE_TIMEOUT:${label}:${JSON.stringify(lastSync)}`)
+  }
+}
+
 describe('DesktopServiceManager real package integration', () => {
   it('resumes one pending financial operation after manager and MatchRoom restart', async () => {
     const root = await mkdtemp(join(tmpdir(), 'matchseal-desktop-integration-'))
@@ -63,6 +81,7 @@ describe('DesktopServiceManager real package integration', () => {
       const wallet = {
         status: () => ({ readiness: 'ready', address: addresses.organizer }),
         verifyReadiness: async () => ({ readiness: 'ready', allowance: { exact: true, sufficient: true } }),
+        estimateVaultAction: async () => ({ actionId: fixtureHash, fee: 1n, feeRate: 1n, wdkEstimatedFee: 1n }),
         sendVaultAction: async () => {
           if (!broadcasted) {
             broadcasted = true
@@ -109,7 +128,7 @@ describe('DesktopServiceManager real package integration', () => {
       },
       createAssistant: vi.fn(),
       createWallet: walletFactory,
-      readProofTemplate: vi.fn(), readQvacSmoke: vi.fn(), p2pSdkVersion: vi.fn(), projectProof: vi.fn(),
+      readProofTemplate: vi.fn(), readQvacSmoke: vi.fn(), p2pHyperswarmVersion: vi.fn(), projectProof: vi.fn(),
       summarizeProof, chooseProofPath: vi.fn(), writeProofAtomic: vi.fn(),
       assetReadiness: async () => ({ model: 'missing' as const, rules: 'missing' as const }),
       approvalContext: () => ({
@@ -123,7 +142,7 @@ describe('DesktopServiceManager real package integration', () => {
         ...addresses
       }),
       recoverApprovalSigner: vi.fn(),
-      now: () => new Date('2026-07-12T00:00:00.000Z'),
+      now: () => new Date(),
       nextId: () => `integration-event-${++sequence}`,
       closeTimeoutMs: 500
     })
@@ -136,6 +155,16 @@ describe('DesktopServiceManager real package integration', () => {
 
     const first = new DesktopServiceManager(dependencies() as never)
     await first.createFixture(createInput)
+    const refereeInvite = await first.createRoleInvite({ fixtureId: createInput.fixtureId, role: 'referee' })
+    const refereePeer = await MatchRoom.join({
+      invite: refereeInvite.invite,
+      signingIdentity: referee,
+      storage: join(root, 'integration-referee'),
+      timeoutMs: 10_000
+    })
+    testnets.push(refereePeer)
+    await refereePeer.snapshot()
+    await waitForConverged(first, createInput.fixtureId, [refereePeer])
     await expect(first.fundFixture({ fixtureId: createInput.fixtureId })).resolves.toEqual({
       state: 'pending', hash: transactionHash
     })
@@ -146,6 +175,7 @@ describe('DesktopServiceManager real package integration', () => {
     confirmed = true
     const restarted = new DesktopServiceManager(dependencies() as never)
     await restarted.createFixture(createInput)
+    await waitForConverged(restarted, createInput.fixtureId, [refereePeer])
     await expect(restarted.fundFixture({ fixtureId: createInput.fixtureId })).resolves.toEqual({
       state: 'confirmed', hash: transactionHash
     })
@@ -457,13 +487,20 @@ describe('DesktopServiceManager real package integration', () => {
         },
         readProofTemplate: async () => ({
           schemaVersion: 1,
+          sourceEvidence: {
+            qvac: { path: 'proof/qvac-smoke.json', sha256: fixtureHash, verifiedAt: '2026-07-12T00:00:00.000Z' },
+            pears: { path: 'proof/pears-convergence.json', sha256: fixtureHash, verifiedAt: '2026-07-12T00:00:00.000Z' },
+            wdk: { path: 'proof/wdk-smoke.json', sha256: fixtureHash, verifiedAt: '2026-07-12T00:00:00.000Z' },
+            sepolia: { path: 'artifacts/sepolia-golden-flow.json', sha256: fixtureHash, verifiedAt: '2026-07-12T00:00:00.000Z' },
+            tests: { path: 'proof/test-run.json', sha256: fixtureHash, verifiedAt: '2026-07-12T00:00:00.000Z' }
+          },
           publicCommit: { status: 'pending' },
           dependencies: [],
           tests: { status: 'pending' },
           publicLinks: {}
         }),
         readQvacSmoke: async () => null,
-        p2pSdkVersion: async () => '0.1.0',
+        p2pHyperswarmVersion: async () => '4.17.0',
         projectProof: exportPublicProof,
         summarizeProof,
         chooseProofPath: async () => join(root, `${outcome.toLowerCase()}-proof.json`),
@@ -480,7 +517,7 @@ describe('DesktopServiceManager real package integration', () => {
           ...addresses
         }),
         recoverApprovalSigner: vi.fn(),
-        now: () => new Date('2026-07-12T00:00:00.000Z'),
+        now: () => new Date(),
         nextId: () => `real-integration-event-${++sequence}`,
         closeTimeoutMs: 500
       })
@@ -504,6 +541,8 @@ describe('DesktopServiceManager real package integration', () => {
         await manager.joinFixture({ fixtureId: createInput.fixtureId, invite: invite.invite, role })
       }
 
+      await waitForConverged(organizer, createInput.fixtureId, [], 'initial-four-role')
+
       await expect(organizer.fundFixture({ fixtureId: createInput.fixtureId }))
         .rejects.toMatchObject({ code: 'JOURNAL_FAILED' })
       expect(broadcastCount).toBe(1)
@@ -511,6 +550,7 @@ describe('DesktopServiceManager real package integration', () => {
 
       const unseenRestart = new DesktopServiceManager(dependenciesFor('organizer') as never)
       await unseenRestart.createFixture(createInput)
+      await waitForConverged(unseenRestart, createInput.fixtureId, [], 'unseen-restart')
       await expect(unseenRestart.fundFixture({ fixtureId: createInput.fixtureId }))
         .resolves.toEqual({ state: 'unknown' })
       await unseenRestart.close()
@@ -519,6 +559,7 @@ describe('DesktopServiceManager real package integration', () => {
       chainTip += 500n
       const recoveredOrganizer = new DesktopServiceManager(dependenciesFor('organizer') as never)
       await recoveredOrganizer.createFixture(createInput)
+      await waitForConverged(recoveredOrganizer, createInput.fixtureId, [], 'recovered-organizer')
       await expect(recoveredOrganizer.fundFixture({ fixtureId: createInput.fixtureId }))
         .resolves.toEqual({ state: 'confirmed', hash: transactionHashFor(1) })
 
@@ -539,21 +580,20 @@ describe('DesktopServiceManager real package integration', () => {
         draft: { eventType: 'fullTime', payload: { minute: 90 } }
       })
       const reportSnapshot = await referee.getSnapshot({ fixtureId: createInput.fixtureId })
-      if (reportSnapshot.reportHash === null) throw new Error('missing canonical report')
-      const contentRevisionHash = keccak256('0x01')
+      if (reportSnapshot.canonical.canonicalReportHash === null) throw new Error('missing canonical report')
+      await waitForConverged(referee, createInput.fixtureId, [], 'report-ready')
       await expect(referee.proposeReport({
-        fixtureId: createInput.fixtureId,
-        reportHash: reportSnapshot.reportHash as Hex,
-        contentRevisionHash
+        fixtureId: createInput.fixtureId
       })).resolves.toMatchObject({ state: 'confirmed' })
+      await waitForConverged(home, createInput.fixtureId, [], 'dispute-ready')
       await expect(home.openDispute({
         fixtureId: createInput.fixtureId,
         captain: 'home',
-        reportHash: reportSnapshot.reportHash as Hex,
         reason: 'Captain review'
       })).resolves.toMatchObject({ state: 'confirmed' })
 
       chainTimestamp = 2_150_000_000n
+      await waitForConverged(recoveredOrganizer, createInput.fixtureId, [], 'resolution-ready')
       await expect(recoveredOrganizer.resolveDispute({
         fixtureId: createInput.fixtureId,
         outcome,
@@ -561,7 +601,7 @@ describe('DesktopServiceManager real package integration', () => {
       })).resolves.toMatchObject({ state: 'confirmed' })
       const resolved = await recoveredOrganizer.getSnapshot({ fixtureId: createInput.fixtureId })
       expect(resolved.events.at(-1)?.payload).toEqual(expect.objectContaining({
-        action: 'resolveDispute', outcome, reportHash: reportSnapshot.reportHash
+        action: 'resolveDispute', outcome, reportHash: reportSnapshot.canonical.canonicalReportHash
       }))
       expect(new Set(resolved.events.map((event) => event.writerRole))).toEqual(
         new Set(['organizer', 'referee', 'homeCaptain', 'awayCaptain'])
@@ -572,7 +612,8 @@ describe('DesktopServiceManager real package integration', () => {
       await proofOrganizer.createFixture(createInput)
       await expect(proofOrganizer.exportProof({ fixtureId: createInput.fixtureId })).resolves.toEqual({
         canceled: false,
-        fileName: `${outcome.toLowerCase()}-proof.json`
+        fileName: `${outcome.toLowerCase()}-proof.json`,
+        verifiedReceiptCount: 1
       })
       const proof = JSON.parse(writtenProofs.at(-1) ?? '{}') as Record<string, any>
       expect(proof.receipts).toEqual([

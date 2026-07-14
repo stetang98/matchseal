@@ -137,12 +137,20 @@ function buildLimitations(
     limitations.push('The reviewed MatchSeal console capture could not be loaded, so the page treats it as unavailable.')
   } else if (normalizeConsoleCaptureEvidence(media.consoleCapture).status === 'pending') {
     limitations.push('The required real MatchSeal console screenshot is still pending publication.')
+  } else {
+    limitations.push('The published image is a synthetic Playwright renderer-fixture capture; it is not a packaged Electron capture or chain execution proof.')
   }
   if (manifest.publicCommit.status !== 'verified') {
     limitations.push(`The public repository commit is ${manifest.publicCommit.status}, so this page does not pin a release SHA yet.`)
   }
-  if (manifest.summary.verifiedReceipts === 0) {
-    limitations.push('No verified settlement receipt is published yet, so the page reports zero completed on-chain receipts.')
+  const hasVerifiedSettlementReceipt = manifest.receipts.some((receipt) =>
+    receipt.kind === 'transaction' &&
+    receipt.purpose === 'settlement' &&
+    receipt.verificationStatus === 'verified' &&
+    receipt.transactionStatus === 'success'
+  )
+  if (!hasVerifiedSettlementReceipt) {
+    limitations.push('No report-bound verified settlement receipt is published; the verified Sepolia deployment receipt is component evidence only.')
   }
   if (manifest.qvac.status !== 'verified') {
     limitations.push(`Local QVAC proof is ${manifest.qvac.status}; the page does not imply a successful local model run.`)
@@ -228,12 +236,12 @@ export function ProofPage({
               ) : (
                 <img
                   src={consoleCapturePath}
-                  alt="Real MatchSeal desktop console capture"
+                  alt="Synthetic MatchSeal renderer-fixture capture"
                   onError={() => setCaptureLoadFailed(true)}
                 />
               )}
               <figcaption>
-                This slot is reserved for a real MatchSeal console capture and never uses a generated UI mockup.
+                Synthetic Playwright renderer fixture for UI inspection; it is not a packaged Electron capture or chain execution proof.
               </figcaption>
             </figure>
 
@@ -255,7 +263,7 @@ export function ProofPage({
             {renderClaimDetail('QVAC', formatStatus(manifest.qvac.status), statusTone(manifest.qvac.status))}
             {renderClaimDetail('Pears', formatStatus(manifest.pears.status), statusTone(manifest.pears.status))}
             {renderClaimDetail('MatchVault', formatStatus(manifest.matchVault.status), statusTone(manifest.matchVault.status))}
-            {renderClaimDetail('Console capture', formatStatus(captureDisplayStatus), statusTone(captureDisplayStatus))}
+            {renderClaimDetail('Renderer fixture', formatStatus(captureDisplayStatus), statusTone(captureDisplayStatus))}
           </dl>
         </section>
 
@@ -408,7 +416,7 @@ export function ProofPage({
                 <ul className="plain-list">
                   {verifiedReceipts.map((receipt) => (
                     <li key={`${receipt.chainId}:${receipt.txHash}`} className="receipt-evidence">
-                      <span>{receipt.kind === 'deployment' ? 'Deployment' : 'Settlement'}</span>
+                      <span>{receipt.kind === 'deployment' ? 'Deployment' : receipt.purpose === 'refund' ? 'Refund' : 'Settlement'}</span>
                       <span>{networkLabel(receipt.chainId)}</span>
                       {explorerUrl(receipt.chainId, 'tx', receipt.txHash) === null
                         ? codeValue(receipt.txHash)
@@ -523,8 +531,8 @@ npm test --prefix site -- test/proof-page.test.tsx
 npm run typecheck --prefix site
 npm run build --prefix site`}</code></pre>
             <div>
-              <p>The build step validates `proof/manifest.json`, projects only sanitized proof data, and writes both `site/public/proof.json` and `site/src/generated-proof.ts`.</p>
-              <p>The console capture remains pending unless the fixed PNG is paired with an explicitly reviewed digest and source record in `site/capture-evidence.json`, then passes no-follow identity and full PNG validation.</p>
+              <p>The build step derives public claims from five backing artifacts, rejects stale test fingerprints, validates the sanitized manifest, and writes both `site/public/proof.json` and `site/src/generated-proof.ts`.</p>
+              <p>The renderer-fixture capture remains pending unless the fixed PNG is paired with an explicitly reviewed digest and source record in `site/capture-evidence.json`, then passes no-follow identity and full PNG validation.</p>
             </div>
           </div>
         </section>

@@ -73,6 +73,16 @@ async function harness(): Promise<Harness> {
   }
 }
 
+async function waitForNetworkStatus(room: MatchRoom, status: 'connecting' | 'online' | 'offline', timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const snapshot = await room.snapshot()
+    if (snapshot.networkStatus === status) return snapshot
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`NETWORK_STATUS_TIMEOUT:${status}`)
+}
+
 afterEach(async () => {
   await Promise.allSettled(rooms.splice(0).map(async (room) => room.close()))
   await Promise.allSettled(testnets.splice(0).map(async (testnet) => testnet.close()))
@@ -331,8 +341,15 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
       guest.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 })
     ])
     expect(initialGuest.convergenceHash).toBe(initial.convergenceHash)
+    expect(initial).toEqual(expect.objectContaining({ networkStatus: 'online' }))
+    expect(initial.connectedPeerCount).toBeGreaterThanOrEqual(1)
+    expect(initialGuest).toEqual(expect.objectContaining({ networkStatus: 'online' }))
+    expect(initialGuest.connectedPeerCount).toBeGreaterThanOrEqual(1)
     const hostPeerId = initial.peerId
     await Promise.all([host.disconnect(), guest.disconnect()])
+    const [offlineHost, offlineGuest] = await Promise.all([host.snapshot(), guest.snapshot()])
+    expect(offlineHost).toEqual(expect.objectContaining({ networkStatus: 'offline', connectedPeerCount: 0 }))
+    expect(offlineGuest).toEqual(expect.objectContaining({ networkStatus: 'offline', connectedPeerCount: 0 }))
 
     await host.append(host.sign({
       eventId: 'funded',
@@ -357,12 +374,64 @@ describe('MatchRoom admission over real Hyperswarm replication', () => {
       guest.waitForConvergence({ eventCount: 3, peerAckCount: 2, timeoutMs: 15_000 })
     ])
     expect(first.peerId).toBe(hostPeerId)
+    expect(first).toEqual(expect.objectContaining({ networkStatus: 'online' }))
+    expect(first.connectedPeerCount).toBeGreaterThanOrEqual(1)
+    expect(second).toEqual(expect.objectContaining({ networkStatus: 'online' }))
+    expect(second.connectedPeerCount).toBeGreaterThanOrEqual(1)
     expect(second.events).toEqual(first.events)
     expect(second.events.map((event: MatchEvent) => event.eventId).toSorted()).toEqual(['created', 'funded', 'kickoff'])
     expect(second.convergenceHash).toBe(first.convergenceHash)
     expect(first.peerAckCount).toBeGreaterThanOrEqual(2)
     expect(new Set(first.peerAcknowledgments.map(({ writerKey }) => writerKey)).size).toBeGreaterThanOrEqual(2)
   }, 45_000)
+
+  it('requires fresh peer acknowledgements before restoring convergence after reconnect', async () => {
+    const setup = await harness()
+    const testnet = await createLocalP2PTestnet()
+    testnets.push(testnet)
+    const host = await MatchRoom.create({
+      bootstrap: testnet.bootstrap,
+      fixture: setup.fixture,
+      role: 'organizer',
+      signingIdentity: setup.organizer,
+      storage: join(setup.root, 'host')
+    })
+    rooms.push(host)
+    const guest = await MatchRoom.join({
+      invite: await host.invite({ role: 'referee', expiresAt: Date.now() + 60_000 }),
+      signingIdentity: setup.referee,
+      storage: join(setup.root, 'guest'),
+      timeoutMs: 15_000
+    })
+    rooms.push(guest)
+    await host.append(host.sign({
+      eventId: 'created-before-freshness-check',
+      eventType: 'fixtureCreated',
+      payload: { configurationHash: computeFixtureConfigurationHash(setup.fixture) },
+      createdAt: '2026-07-12T00:00:00.000Z',
+      lamportTime: 0,
+      previousEventHash: null
+    }))
+    const [initialHost] = await Promise.all([
+      host.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 }),
+      guest.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 })
+    ])
+
+    await host.disconnect()
+    await host.reconnect()
+    const connectedBeforeGuestAck = await waitForNetworkStatus(host, 'online')
+
+    expect(connectedBeforeGuestAck.convergenceHash).toBe(initialHost.convergenceHash)
+    expect(connectedBeforeGuestAck.peerAckCount).toBeGreaterThanOrEqual(2)
+    expect(connectedBeforeGuestAck.converged).toBe(false)
+
+    const [freshHost, freshGuest] = await Promise.all([
+      host.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 }),
+      guest.waitForConvergence({ eventCount: 1, peerAckCount: 2, timeoutMs: 10_000 })
+    ])
+    expect(freshHost.converged).toBe(true)
+    expect(freshGuest.convergenceHash).toBe(freshHost.convergenceHash)
+  }, 35_000)
 
   it('keeps the canonical report stable after proposal, dispute, and PAY_REFEREE settlement evidence', async () => {
     const setup = await harness()

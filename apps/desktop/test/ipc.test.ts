@@ -39,7 +39,12 @@ function services() {
     createProfile: vi.fn(async () => ({ role: 'referee' })),
     getProfile: vi.fn(async () => ({ role: 'referee' })),
     createFixture: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
-    createRoleInvite: vi.fn(async () => ({ invite: 'invite-referee' })),
+    createRoleInvite: vi.fn(async () => ({
+      fixtureId: 'fixture-1',
+      role: 'referee' as const,
+      invite: 'invite-referee',
+      expiresAt: '2026-07-13T00:00:00.000Z'
+    })),
     joinFixture: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
     appendEvent: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
     getSnapshot: vi.fn(async () => ({ fixtureId: 'fixture-1' })),
@@ -52,7 +57,7 @@ function services() {
     finalizeDisputeTimeout: vi.fn(async () => ({ state: 'confirmed' })),
     fundFixture: vi.fn(async () => ({ state: 'submitted' })),
     settleFixture: vi.fn(async () => ({ state: 'submitted' })),
-    exportProof: vi.fn(async () => ({ canceled: false, fileName: 'matchseal-proof.json' })),
+    exportProof: vi.fn(async () => ({ canceled: false, fileName: 'matchseal-proof.json', verifiedReceiptCount: 0 })),
     readiness: vi.fn(() => ({ room: 'ready', model: 'missing', rules: 'missing', wallet: 'ready', rpc: 'unavailable' })),
     subscribe: vi.fn(() => () => undefined)
   }
@@ -81,6 +86,52 @@ describe('main IPC', () => {
 
     expect(result).toEqual({ ok: false, error: { code: 'INVALID_IPC_PAYLOAD', message: 'The request payload is invalid.' } })
     expect(api.getSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('rejects a financial command without a capability version before the service call', async () => {
+    const test = harness()
+    const api = services()
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+
+    const result = await test.handlers.get(IPC_CHANNELS.fundFixture)?.(test.event, { fixtureId: 'fixture-1' })
+
+    expect(result).toEqual({ ok: false, error: { code: 'INVALID_IPC_PAYLOAD', message: 'The request payload is invalid.' } })
+    expect(api.fundFixture).not.toHaveBeenCalled()
+  })
+
+  it('validates the complete signed role invite response at the IPC boundary', async () => {
+    const test = harness()
+    const api = services()
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+
+    const result = await test.handlers.get(IPC_CHANNELS.createRoleInvite)?.(test.event, {
+      fixtureId: 'fixture-1',
+      role: 'referee'
+    })
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        fixtureId: 'fixture-1',
+        role: 'referee',
+        invite: 'invite-referee',
+        expiresAt: '2026-07-13T00:00:00.000Z'
+      }
+    })
+  })
+
+  it('rejects an incomplete signed role invite response at the IPC boundary', async () => {
+    const test = harness()
+    const api = services()
+    api.createRoleInvite.mockResolvedValueOnce({ invite: 'invite-referee' } as never)
+    registerMatchSealIpc(test.ipcMain, test.sender as never, api)
+
+    const result = await test.handlers.get(IPC_CHANNELS.createRoleInvite)?.(test.event, {
+      fixtureId: 'fixture-1',
+      role: 'referee'
+    })
+
+    expect(result).toEqual({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'The operation could not be completed.' } })
   })
 
   it('rejects subframes and other webContents before parsing payload', async () => {

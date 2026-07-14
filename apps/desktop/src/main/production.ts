@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { computeFixtureConfigurationHash, type Fixture, type MatchRole } from '@matchseal/domain'
 import { exportPublicProof, summarizeProof } from '@matchseal/proof'
+import { validateRpcUrl } from '@matchseal/wallet'
 import type {
   ActionJournal,
   ActionJournalRecord,
@@ -458,6 +459,7 @@ export function createProtectedActionJournal(protectedStore: ProtectedStoreFacad
 }
 
 const DecimalSchema = z.string().regex(/^(?:0|[1-9][0-9]{0,77})$/)
+const PROFILE_BOOTSTRAP_MAX_FEE = 5_000_000_000_000_000n
 const PublicWalletEnvironmentSchema = z.object({
   rpcUrl: z.string().url().max(2_048),
   verificationRpcUrl: z.string().url().max(2_048),
@@ -474,6 +476,18 @@ const PublicWalletEnvironmentSchema = z.object({
   maxFeePerGas: DecimalSchema,
   maxTotalFee: DecimalSchema
 }).strict()
+
+export function profileRpcUrl(environment: NodeJS.ProcessEnv): string {
+  const value = environment['MATCHSEAL_SEPOLIA_RPC_URL']
+  if (typeof value !== 'string' || value.length > 2_048) {
+    throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'rpc-configuration-missing')
+  }
+  try {
+    return validateRpcUrl(value).toString()
+  } catch {
+    throw new DesktopError('WALLET_UNAVAILABLE', undefined, 'rpc-configuration-unsafe')
+  }
+}
 
 function publicWalletEnvironment(environment: NodeJS.ProcessEnv) {
   const parsed = PublicWalletEnvironmentSchema.safeParse({
@@ -544,11 +558,45 @@ export interface SaveDialogFacade {
   }): Promise<{ readonly canceled: boolean; readonly filePath?: string }>
 }
 
+interface ProfileWalletRuntime {
+  registerWallet(
+    walletName: string,
+    walletManager: unknown,
+    options: {
+      readonly provider: string
+      readonly chainId: number
+      readonly transferMaxFee: bigint
+    }
+  ): unknown
+  getAccount(walletName: string): Promise<{ getAddress(): Promise<string> }>
+  dispose(): void
+}
+
+export interface ProfileBootstrapDependencies {
+  createSigningIdentity(): IdentityRecord
+  createRecoveryWords(wordCount: 12 | 24): string
+  createWdkRuntime(recoveryWords: string): ProfileWalletRuntime
+  readonly walletManagerEvm: unknown
+}
+
+async function defaultProfileBootstrap(): Promise<ProfileBootstrapDependencies> {
+  const { createSigningIdentity } = await import('@matchseal/p2p')
+  const { default: WDK } = await import('@tetherto/wdk')
+  const { default: WalletManagerEvm } = await import('@tetherto/wdk-wallet-evm')
+  return {
+    createSigningIdentity,
+    createRecoveryWords: (wordCount) => WDK.getRandomSeedPhrase(wordCount),
+    createWdkRuntime: (recoveryWords) => new WDK(recoveryWords) as unknown as ProfileWalletRuntime,
+    walletManagerEvm: WalletManagerEvm
+  }
+}
+
 export function createProductionDependencies(options: {
   readonly userData: string
   readonly safeStorage: SafeStorageFacade
   readonly dialog: SaveDialogFacade
   readonly environment?: NodeJS.ProcessEnv
+  readonly profileBootstrap?: ProfileBootstrapDependencies
 }): ManagerDependencies {
   const protectedStore = new ProtectedStore(options.userData, options.safeStorage)
   let profileRepository: ReturnType<typeof createProfileRepository> | null = null
@@ -556,22 +604,20 @@ export function createProductionDependencies(options: {
   const environment = options.environment ?? process.env
   const ensureProfileRepository = async () => {
     if (profileRepository !== null) return profileRepository
-    const { createSigningIdentity } = await import('@matchseal/p2p')
-    const { default: WDK } = await import('@tetherto/wdk')
-    const { default: WalletManagerEvm } = await import('@tetherto/wdk-wallet-evm')
+    const bootstrap = options.profileBootstrap ?? await defaultProfileBootstrap()
     profileRepository = createProfileRepository(
       protectedStore,
-      createSigningIdentity,
+      bootstrap.createSigningIdentity,
       async () => {
-        const config = publicWalletEnvironment(environment)
-        const recoveryWords = WDK.getRandomSeedPhrase(12)
-        const runtime = new WDK(recoveryWords)
+        const rpcUrl = profileRpcUrl(environment)
+        const recoveryWords = bootstrap.createRecoveryWords(12)
+        const runtime = bootstrap.createWdkRuntime(recoveryWords)
         try {
-          runtime.registerWallet('sepolia', WalletManagerEvm as never, {
-            provider: config.rpcUrl,
+          runtime.registerWallet('sepolia', bootstrap.walletManagerEvm, {
+            provider: rpcUrl,
             chainId: 11_155_111,
-            transferMaxFee: BigInt(config.maxTotalFee)
-          } as never)
+            transferMaxFee: PROFILE_BOOTSTRAP_MAX_FEE
+          })
           const account = await runtime.getAccount('sepolia')
           return {
             recoveryWords,
@@ -731,10 +777,10 @@ export function createProductionDependencies(options: {
       return template
     },
     readQvacSmoke: async () => readPublicJson(safeFileUrlPath(new URL('../../../../proof/qvac-smoke.json', import.meta.url))),
-    p2pSdkVersion: async () => {
+    p2pHyperswarmVersion: async () => {
       const raw = await readFile(new URL('../../../../packages/p2p/package.json', import.meta.url), 'utf8')
-      const parsed = JSON.parse(raw) as { readonly version?: string }
-      return parsed.version ?? '0.1.0'
+      const parsed = JSON.parse(raw) as { readonly dependencies?: { readonly hyperswarm?: string } }
+      return parsed.dependencies?.hyperswarm ?? '0.0.0'
     },
     projectProof: exportPublicProof,
     summarizeProof,
@@ -762,6 +808,7 @@ export function createProductionDependencies(options: {
         verifyingContract: config.vaultAddress,
         assetAddress: config.assetAddress,
         runtimeCodeHash: config.expectedRuntimeHash,
+        maxTotalFee: BigInt(config.maxTotalFee),
         fixtureId: config.fixtureId,
         organizer: config.organizer,
         referee: config.referee,

@@ -1,0 +1,164 @@
+{
+  "version": "v2",
+  "workspaceFingerprint": "0xdfbc87e557cd88d55a3eaf40122b6f64a4b1228a3e28d8a6c84815954fd84a7c",
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "90cea6cd052f7dfb44fadb701e98fd00e231dca0890eb4d75c1489548f59d069",
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "8f27efde7eafb5e80a4c942aacdfc29f2310eb76a210be630b1408f42e789356",
+    "audioQc": "7458ae121d8d453ec2c5dbd60f00587eaf0237ecbd6db6399e7d8bc9e8d3af45",
+    "publicProof": "5e4f08857d2542a660b15132db907ffe3a6714e12c2b9ad5fdee32b33c305cad",
+    "distProof": "5e4f08857d2542a660b15132db907ffe3a6714e12c2b9ad5fdee32b33c305cad",
+    "distIndex": "2f5e50513ba0d234d0b397750e1c4863f7221e4f1255275409b66f008cfe3465",
+    "consoleCapture": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018"
+  },
+  "outputBindings": {
+    "capture": "49e6b9d0db0078d00aec8a5738eecaed80611eb4054eb0ec4df9600f2007662f"
+  },
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "plannedDurationSeconds": 169.114,
+  "maximumDispatchDriftSeconds": 0.005,
+  "maximumSceneReadyDriftSeconds": 0.98,
+  "cueActions": [
+    {
+      "id": "problem",
+      "plannedStartSeconds": 0.75,
+      "dispatchSeconds": 0.753,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 0.753,
+      "sceneReadyDriftSeconds": 0.003
+    },
+    {
+      "id": "disclosure",
+      "plannedStartSeconds": 10.296,
+      "dispatchSeconds": 10.301,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 11.088,
+      "sceneReadyDriftSeconds": 0.792
+    },
+    {
+      "id": "operations",
+      "plannedStartSeconds": 19.53,
+      "dispatchSeconds": 19.534,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 19.924,
+      "sceneReadyDriftSeconds": 0.394
+    },
+    {
+      "id": "pears",
+      "plannedStartSeconds": 29.391,
+      "dispatchSeconds": 29.393,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 29.769,
+      "sceneReadyDriftSeconds": 0.378
+    },
+    {
+      "id": "offline-gate",
+      "plannedStartSeconds": 38.908,
+      "dispatchSeconds": 38.912,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 38.941,
+      "sceneReadyDriftSeconds": 0.033
+    },
+    {
+      "id": "referee-events",
+      "plannedStartSeconds": 46.784,
+      "dispatchSeconds": 46.787,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 47.57,
+      "sceneReadyDriftSeconds": 0.786
+    },
+    {
+      "id": "qvac",
+      "plannedStartSeconds": 57.597,
+      "dispatchSeconds": 57.599,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 57.693,
+      "sceneReadyDriftSeconds": 0.096
+    },
+    {
+      "id": "report-approval",
+      "plannedStartSeconds": 67.654,
+      "dispatchSeconds": 67.658,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 68.273,
+      "sceneReadyDriftSeconds": 0.619
+    },
+    {
+      "id": "human-review",
+      "plannedStartSeconds": 77.305,
+      "dispatchSeconds": 77.308,
+      "dispatchDriftSeconds": 0.003,
+      "sceneReadySeconds": 77.942,
+      "sceneReadyDriftSeconds": 0.637
+    },
+    {
+      "id": "wdk",
+      "plannedStartSeconds": 89.827,
+      "dispatchSeconds": 89.829,
+      "dispatchDriftSeconds": 0.002,
+      "sceneReadySeconds": 90.807,
+      "sceneReadyDriftSeconds": 0.98
+    },
+    {
+      "id": "sepolia-flow",
+      "plannedStartSeconds": 102.983,
+      "dispatchSeconds": 102.988,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 103.363,
+      "sceneReadyDriftSeconds": 0.38
+    },
+    {
+      "id": "receipts",
+      "plannedStartSeconds": 112.785,
+      "dispatchSeconds": 112.79,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 113.175,
+      "sceneReadyDriftSeconds": 0.39
+    },
+    {
+      "id": "test-token",
+      "plannedStartSeconds": 122.042,
+      "dispatchSeconds": 122.046,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 122.422,
+      "sceneReadyDriftSeconds": 0.38
+    },
+    {
+      "id": "source-bindings",
+      "plannedStartSeconds": 130.137,
+      "dispatchSeconds": 130.141,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 130.523,
+      "sceneReadyDriftSeconds": 0.386
+    },
+    {
+      "id": "honest-boundary",
+      "plannedStartSeconds": 142.042,
+      "dispatchSeconds": 142.047,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 142.565,
+      "sceneReadyDriftSeconds": 0.523
+    },
+    {
+      "id": "verification",
+      "plannedStartSeconds": 152.507,
+      "dispatchSeconds": 152.512,
+      "dispatchDriftSeconds": 0.005,
+      "sceneReadySeconds": 152.892,
+      "sceneReadyDriftSeconds": 0.385
+    },
+    {
+      "id": "close",
+      "plannedStartSeconds": 164.724,
+      "dispatchSeconds": 164.728,
+      "dispatchDriftSeconds": 0.004,
+      "sceneReadySeconds": 164.868,
+      "sceneReadyDriftSeconds": 0.144
+    }
+  ]
+}

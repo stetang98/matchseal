@@ -1,33 +1,20 @@
-import type { IpcResult, PublicError, RendererEvent } from '../shared/contracts.js'
+import {
+  IPC_CHANNELS,
+  RendererEventSchema,
+  parseIpcResponse,
+  type CommandChannel,
+  type IpcResult,
+  type PublicError,
+  type RendererEvent,
+  type RequestFor,
+  type ResponseFor
+} from '../shared/contracts.js'
 
 export interface IpcRendererFacade {
   invoke(channel: string, payload: unknown): Promise<unknown>
   on(channel: string, listener: (event: unknown, payload: unknown) => void): void
   removeListener(channel: string, listener: (event: unknown, payload: unknown) => void): void
 }
-
-const IPC_CHANNELS = {
-  createProfile: 'matchseal:create-profile',
-  getProfile: 'matchseal:get-profile',
-  createFixture: 'matchseal:create-fixture',
-  createRoleInvite: 'matchseal:create-role-invite',
-  joinFixture: 'matchseal:join-fixture',
-  appendEvent: 'matchseal:append-event',
-  getSnapshot: 'matchseal:get-snapshot',
-  draftIncident: 'matchseal:draft-incident',
-  proposeReport: 'matchseal:propose-report',
-  acceptReport: 'matchseal:accept-report',
-  openDispute: 'matchseal:open-dispute',
-  resolveDispute: 'matchseal:resolve-dispute',
-  refundFixture: 'matchseal:refund-fixture',
-  finalizeDisputeTimeout: 'matchseal:finalize-dispute-timeout',
-  fundFixture: 'matchseal:fund-fixture',
-  settleFixture: 'matchseal:settle-fixture',
-  exportProof: 'matchseal:export-proof',
-  subscribe: 'matchseal:subscribe',
-  releaseSubscription: 'matchseal:release-subscription',
-  event: 'matchseal:event'
-} as const
 
 function frozenPublicError(error: unknown): PublicError {
   if (typeof error === 'object' && error !== null &&
@@ -49,7 +36,11 @@ function frozenPublicError(error: unknown): PublicError {
   })
 }
 
-async function invoke(bridge: IpcRendererFacade, channel: string, payload: unknown): Promise<unknown> {
+async function invoke<Channel extends CommandChannel>(
+  bridge: IpcRendererFacade,
+  channel: Channel,
+  payload: RequestFor<Channel>
+): Promise<ResponseFor<Channel>> {
   let result: unknown
   try {
     result = await bridge.invoke(channel, payload)
@@ -57,24 +48,19 @@ async function invoke(bridge: IpcRendererFacade, channel: string, payload: unkno
     return Promise.reject(frozenPublicError(error))
   }
   const typed = result as IpcResult
-  if (typed?.ok === true) return typed.value
+  if (typed?.ok === true) {
+    try {
+      return parseIpcResponse(channel, typed.value)
+    } catch (error) {
+      return Promise.reject(frozenPublicError(error))
+    }
+  }
   if (typed?.ok === false) return Promise.reject(frozenPublicError(typed.error))
   return Promise.reject(frozenPublicError(null))
 }
 
 function isRendererEvent(payload: unknown): payload is RendererEvent {
-  if (typeof payload !== 'object' || payload === null) return false
-  const event = payload as Record<string, unknown>
-  if (event['type'] === 'readiness') {
-    return typeof event['fixtureId'] === 'string' && typeof event['status'] === 'string' && Object.keys(event).length === 3
-  }
-  if (event['type'] === 'snapshot-changed') {
-    return typeof event['fixtureId'] === 'string' &&
-      typeof event['eventCount'] === 'number' &&
-      Number.isInteger(event['eventCount']) &&
-      Object.keys(event).length === 3
-  }
-  return false
+  return RendererEventSchema.safeParse(payload).success
 }
 
 function isSubscriptionAck(value: unknown): value is { readonly subscriptionId: string } {
@@ -100,6 +86,7 @@ export function createPreloadApi(bridge: IpcRendererFacade) {
   let acquireRetryCount = 0
   const MAX_LEASE_RETRIES = 3
   const LEASE_RETRY_DELAY_MS = 10
+  const LEASE_RECOVERY_DELAY_MS = 1_000
   const listener = (_event: unknown, payload: unknown): void => {
     if (!isRendererEvent(payload)) return
     for (const callback of callbacks.values()) {
@@ -122,17 +109,18 @@ export function createPreloadApi(bridge: IpcRendererFacade) {
       listenerInstalled = false
     }
   }
-  const scheduleRetry = (): void => {
+  const scheduleRetry = (delay = LEASE_RETRY_DELAY_MS): void => {
     if (retryTimer !== null) return
     retryTimer = setTimeout(() => {
       retryTimer = null
       retryAuthorized = true
       scheduleReconcile()
-    }, LEASE_RETRY_DELAY_MS)
+    }, delay)
   }
   const releaseUncertainLease = async (state: Extract<LeaseState, { kind: 'uncertain' }>): Promise<boolean> => {
     if (!retryAuthorized) {
       if (state.retryCount < MAX_LEASE_RETRIES) scheduleRetry()
+      else if (callbacks.size > 0) scheduleRetry(LEASE_RECOVERY_DELAY_MS)
       return false
     }
     retryAuthorized = false
@@ -145,6 +133,7 @@ export function createPreloadApi(bridge: IpcRendererFacade) {
       const retryCount = state.retryCount + 1
       leaseState = { kind: 'uncertain', subscriptionId: state.subscriptionId, retryCount }
       if (retryCount < MAX_LEASE_RETRIES) scheduleRetry()
+      else if (callbacks.size > 0) scheduleRetry(LEASE_RECOVERY_DELAY_MS)
       return false
     }
   }
@@ -160,7 +149,7 @@ export function createPreloadApi(bridge: IpcRendererFacade) {
         if (leaseState.kind !== 'idle') return
         retryAuthorized = false
         leaseState = { kind: 'acquiring' }
-        let value: unknown
+        let value: ResponseFor<typeof IPC_CHANNELS.subscribe>
         try {
           value = await invoke(bridge, IPC_CHANNELS.subscribe, {})
         } catch {
@@ -198,23 +187,23 @@ export function createPreloadApi(bridge: IpcRendererFacade) {
     transition = transition.then(reconcileSubscription, reconcileSubscription).catch(() => undefined)
   }
   return Object.freeze({
-    createProfile: (payload: unknown) => invoke(bridge, IPC_CHANNELS.createProfile, payload),
-    getProfile: (payload: unknown) => invoke(bridge, IPC_CHANNELS.getProfile, payload),
-    createFixture: (payload: unknown) => invoke(bridge, IPC_CHANNELS.createFixture, payload),
-    createRoleInvite: (payload: unknown) => invoke(bridge, IPC_CHANNELS.createRoleInvite, payload),
-    joinFixture: (payload: unknown) => invoke(bridge, IPC_CHANNELS.joinFixture, payload),
-    appendEvent: (payload: unknown) => invoke(bridge, IPC_CHANNELS.appendEvent, payload),
-    getSnapshot: (payload: unknown) => invoke(bridge, IPC_CHANNELS.getSnapshot, payload),
-    draftIncident: (payload: unknown) => invoke(bridge, IPC_CHANNELS.draftIncident, payload),
-    proposeReport: (payload: unknown) => invoke(bridge, IPC_CHANNELS.proposeReport, payload),
-    acceptReport: (payload: unknown) => invoke(bridge, IPC_CHANNELS.acceptReport, payload),
-    openDispute: (payload: unknown) => invoke(bridge, IPC_CHANNELS.openDispute, payload),
-    resolveDispute: (payload: unknown) => invoke(bridge, IPC_CHANNELS.resolveDispute, payload),
-    refundFixture: (payload: unknown) => invoke(bridge, IPC_CHANNELS.refundFixture, payload),
-    finalizeDisputeTimeout: (payload: unknown) => invoke(bridge, IPC_CHANNELS.finalizeDisputeTimeout, payload),
-    fundFixture: (payload: unknown) => invoke(bridge, IPC_CHANNELS.fundFixture, payload),
-    settleFixture: (payload: unknown) => invoke(bridge, IPC_CHANNELS.settleFixture, payload),
-    exportProof: (payload: unknown) => invoke(bridge, IPC_CHANNELS.exportProof, payload),
+    createProfile: (payload: RequestFor<typeof IPC_CHANNELS.createProfile>) => invoke(bridge, IPC_CHANNELS.createProfile, payload),
+    getProfile: (payload: RequestFor<typeof IPC_CHANNELS.getProfile>) => invoke(bridge, IPC_CHANNELS.getProfile, payload),
+    createFixture: (payload: RequestFor<typeof IPC_CHANNELS.createFixture>) => invoke(bridge, IPC_CHANNELS.createFixture, payload),
+    createRoleInvite: (payload: RequestFor<typeof IPC_CHANNELS.createRoleInvite>) => invoke(bridge, IPC_CHANNELS.createRoleInvite, payload),
+    joinFixture: (payload: RequestFor<typeof IPC_CHANNELS.joinFixture>) => invoke(bridge, IPC_CHANNELS.joinFixture, payload),
+    appendEvent: (payload: RequestFor<typeof IPC_CHANNELS.appendEvent>) => invoke(bridge, IPC_CHANNELS.appendEvent, payload),
+    getSnapshot: (payload: RequestFor<typeof IPC_CHANNELS.getSnapshot>) => invoke(bridge, IPC_CHANNELS.getSnapshot, payload),
+    draftIncident: (payload: RequestFor<typeof IPC_CHANNELS.draftIncident>) => invoke(bridge, IPC_CHANNELS.draftIncident, payload),
+    proposeReport: (payload: RequestFor<typeof IPC_CHANNELS.proposeReport>) => invoke(bridge, IPC_CHANNELS.proposeReport, payload),
+    acceptReport: (payload: RequestFor<typeof IPC_CHANNELS.acceptReport>) => invoke(bridge, IPC_CHANNELS.acceptReport, payload),
+    openDispute: (payload: RequestFor<typeof IPC_CHANNELS.openDispute>) => invoke(bridge, IPC_CHANNELS.openDispute, payload),
+    resolveDispute: (payload: RequestFor<typeof IPC_CHANNELS.resolveDispute>) => invoke(bridge, IPC_CHANNELS.resolveDispute, payload),
+    refundFixture: (payload: RequestFor<typeof IPC_CHANNELS.refundFixture>) => invoke(bridge, IPC_CHANNELS.refundFixture, payload),
+    finalizeDisputeTimeout: (payload: RequestFor<typeof IPC_CHANNELS.finalizeDisputeTimeout>) => invoke(bridge, IPC_CHANNELS.finalizeDisputeTimeout, payload),
+    fundFixture: (payload: RequestFor<typeof IPC_CHANNELS.fundFixture>) => invoke(bridge, IPC_CHANNELS.fundFixture, payload),
+    settleFixture: (payload: RequestFor<typeof IPC_CHANNELS.settleFixture>) => invoke(bridge, IPC_CHANNELS.settleFixture, payload),
+    exportProof: (payload: RequestFor<typeof IPC_CHANNELS.exportProof>) => invoke(bridge, IPC_CHANNELS.exportProof, payload),
     subscribe(callback: (event: RendererEvent) => void): () => void {
       const token = ++callbackSequence
       callbacks.set(token, callback)

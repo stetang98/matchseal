@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "verifiedAt": "2026-07-14T00:34:30.231Z",
+  "hyperswarmVersion": "4.17.0",
+  "transport": "Pears/Holepunch Hyperswarm",
+  "fixtureId": "fixture-p2p-verify",
+  "peerCount": 2,
+  "eventCount": 4,
+  "quarantineCount": 0,
+  "converged": true,
+  "reportHash": "0xd05cfd489378987535525f1aac8d66e71b10b0fc4c39112c801820e05ff87896",
+  "convergenceHash": "dccce0f86fd495bae75e38507737b772d92747689278e494e564d061dab60551",
+  "report": {
+    "version": 1,
+    "fixture": {
+      "fixtureId": "fixture-p2p-verify",
+      "homeTeamName": "Home",
+      "awayTeamName": "Away",
+      "organizerPublicKey": "0x302a300506032b65700321006f7f7599b9a846aa04aa18444a87442871a5895b7ad7e96d73b17af70edfdccd",
+      "refereePublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+      "homeCaptainPublicKey": "0x302a300506032b65700321008ad5230ee9d480dff08422bdcdfeadfe6e716d3d51c50ebe845c12fe160801fc",
+      "awayCaptainPublicKey": "0x302a300506032b6570032100da04efc26cb956cdf4ec35d3ffa65aa5c48c0329f96cf6a06b570ad3f3c4e1ca",
+      "refereeFeeUnits": "1"
+    },
+    "score": {
+      "home": 1,
+      "away": 0
+    },
+    "events": [
+      {
+        "eventId": "kickoff",
+        "fixtureId": "fixture-p2p-verify",
+        "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+        "writerRole": "referee",
+        "lamportTime": 1,
+        "previousEventHash": null,
+        "createdAt": "2026-07-12T00:01:00.000Z",
+        "signature": "oBx-UFl_qZ-pHr63DRZjm9lorwCpITMku5iK1roigDdupIDRNrSIX7V9HGgK7CFEGNR3wNUzIY5jspGDTnl-Cg",
+        "eventType": "kickoff",
+        "payload": {
+          "minute": 0
+        }
+      },
+      {
+        "eventId": "goal",
+        "fixtureId": "fixture-p2p-verify",
+        "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+        "writerRole": "referee",
+        "lamportTime": 2,
+        "previousEventHash": "0x1d9a5d4ec8b4c2f400560d5d75c2d5321cd4e39e6a109f738a6610c4c9878b8a",
+        "createdAt": "2026-07-12T00:02:00.000Z",
+        "signature": "2Zioi5fCOxFoZnrcaHyxRWJWdIzHKO3jTBUb4-TlQOeFdNZIsNP6q8X49cBwFsx_L0HcFV3GPXUnp011ByCVBQ",
+        "eventType": "goal",
+        "payload": {
+          "minute": 10,
+          "side": "home",
+          "scorer": "Player"
+        }
+      },
+      {
+        "eventId": "full-time",
+        "fixtureId": "fixture-p2p-verify",
+        "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+        "writerRole": "referee",
+        "lamportTime": 3,
+        "previousEventHash": "0xcc4046d4b35d02c22740ca228cb1eb222625070a3adbe230907f7936656462f7",
+        "createdAt": "2026-07-12T00:03:00.000Z",
+        "signature": "xVmLdJqSdVi9VDnPNeGcpI2u7F0LaKjo_BLAW7BT_U54-TDEFhgW-0CBjV5Gpt-lL0Yszx7uCofjQlfPfEfxDw",
+        "eventType": "fullTime",
+        "payload": {
+          "minute": 90
+        }
+      }
+    ]
+  },
+  "acceptedEventEvidence": [
+    {
+      "eventId": "created",
+      "fixtureId": "fixture-p2p-verify",
+      "writerPublicKey": "0x302a300506032b65700321006f7f7599b9a846aa04aa18444a87442871a5895b7ad7e96d73b17af70edfdccd",
+      "writerRole": "organizer",
+      "lamportTime": 0,
+      "previousEventHash": null,
+      "createdAt": "2026-07-12T00:00:00.000Z",
+      "signature": "Ma1X4K5ELyRVgZeqMBFHXfWvhXFiJNJ4AI8DBBYWAkBCyIzfqsQ78TAOnsoR8tspWzjwHoiqaT1LaQhYxdKVAA",
+      "eventType": "fixtureCreated",
+      "payload": {
+        "configurationHash": "0xc0d9a75c31ca1e0d83b86813e8386ad1308677d86e7c39f854a13530aca6bf06"
+      }
+    },
+    {
+      "eventId": "kickoff",
+      "fixtureId": "fixture-p2p-verify",
+      "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+      "writerRole": "referee",
+      "lamportTime": 1,
+      "previousEventHash": null,
+      "createdAt": "2026-07-12T00:01:00.000Z",
+      "signature": "oBx-UFl_qZ-pHr63DRZjm9lorwCpITMku5iK1roigDdupIDRNrSIX7V9HGgK7CFEGNR3wNUzIY5jspGDTnl-Cg",
+      "eventType": "kickoff",
+      "payload": {
+        "minute": 0
+      }
+    },
+    {
+      "eventId": "goal",
+      "fixtureId": "fixture-p2p-verify",
+      "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+      "writerRole": "referee",
+      "lamportTime": 2,
+      "previousEventHash": "0x1d9a5d4ec8b4c2f400560d5d75c2d5321cd4e39e6a109f738a6610c4c9878b8a",
+      "createdAt": "2026-07-12T00:02:00.000Z",
+      "signature": "2Zioi5fCOxFoZnrcaHyxRWJWdIzHKO3jTBUb4-TlQOeFdNZIsNP6q8X49cBwFsx_L0HcFV3GPXUnp011ByCVBQ",
+      "eventType": "goal",
+      "payload": {
+        "minute": 10,
+        "side": "home",
+        "scorer": "Player"
+      }
+    },
+    {
+      "eventId": "full-time",
+      "fixtureId": "fixture-p2p-verify",
+      "writerPublicKey": "0x302a300506032b657003210016e1e2a09b55769825b9e5fd247ae32edc99480025fa1e7fb47a0b0dbbe8ff84",
+      "writerRole": "referee",
+      "lamportTime": 3,
+      "previousEventHash": "0xcc4046d4b35d02c22740ca228cb1eb222625070a3adbe230907f7936656462f7",
+      "createdAt": "2026-07-12T00:03:00.000Z",
+      "signature": "xVmLdJqSdVi9VDnPNeGcpI2u7F0LaKjo_BLAW7BT_U54-TDEFhgW-0CBjV5Gpt-lL0Yszx7uCofjQlfPfEfxDw",
+      "eventType": "fullTime",
+      "payload": {
+        "minute": 90
+      }
+    }
+  ],
+  "peerAcknowledgments": [
+    {
+      "writerKey": "9a51d020e1c43dbd9fac90735a642a9de6c04a0f761bfe9d91a126ee901643c4",
+      "convergenceHash": "dccce0f86fd495bae75e38507737b772d92747689278e494e564d061dab60551"
+    },
+    {
+      "writerKey": "ee7bd9c8b188b5055342930527865a229786c6bd9cc44ecd5b652fcec197f227",
+      "convergenceHash": "dccce0f86fd495bae75e38507737b772d92747689278e494e564d061dab60551"
+    }
+  ],
+  "containsPrivateKeysOrInvites": false
+}

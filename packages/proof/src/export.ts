@@ -57,6 +57,16 @@ function projectTests(value: unknown, path: string): UnknownRecord {
   return pick(input, ['status'])
 }
 
+function projectSourceEvidence(value: unknown, path: string): UnknownRecord {
+  const input = ownDataEnvelope(value, path)
+  return Object.fromEntries(
+    ['qvac', 'pears', 'wdk', 'sepolia', 'tests'].map((key) => [
+      key,
+      pick(ownDataEnvelope(input.read(key), `${path}.${key}`), ['path', 'sha256', 'verifiedAt'])
+    ])
+  )
+}
+
 function projectReceipt(value: unknown, path: string): UnknownRecord {
   return pick(ownDataEnvelope(value, path), [
     'kind', 'purpose', 'verificationStatus', 'transactionStatus', 'chainId', 'txHash',
@@ -134,6 +144,7 @@ export function exportPublicProof(input: unknown): ProofManifest {
   const publicLinks = ownDataEnvelope(source.read('publicLinks'), 'proof.publicLinks')
   const projected = {
     ...pick(source, ['schemaVersion', 'generatedAt']),
+    sourceEvidence: projectSourceEvidence(source.read('sourceEvidence'), 'proof.sourceEvidence'),
     publicCommit: projectStatusEvidence(source.read('publicCommit'), ['sha'], 'proof.publicCommit'),
     dependencies,
     tests: projectTests(source.read('tests'), 'proof.tests'),
@@ -143,7 +154,7 @@ export function exportPublicProof(input: unknown): ProofManifest {
       'proof.qvac'
     ),
     pears: projectStatusEvidence(source.read('pears'), [
-      'sdkVersion', 'peerCount', 'converged', 'reportHash'
+      'hyperswarmVersion', 'peerCount', 'converged', 'reportHash'
     ], 'proof.pears'),
     matchVault: projectDeployment(source.read('matchVault'), 'proof.matchVault'),
     receipts,

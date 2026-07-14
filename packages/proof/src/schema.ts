@@ -143,6 +143,22 @@ export const TestEvidenceSchema = z.discriminatedUnion('status', [
     .refine((value) => value.failed === 0, 'Verified test evidence cannot contain failures')
 ])
 
+function sourceBindingSchema(path: string) {
+  return z.object({
+    path: z.literal(path),
+    sha256: HexHashSchema,
+    verifiedAt: DateTimeSchema
+  }).strict()
+}
+
+export const SourceEvidenceSchema = z.object({
+  qvac: sourceBindingSchema('proof/qvac-smoke.json'),
+  pears: sourceBindingSchema('proof/pears-convergence.json'),
+  wdk: sourceBindingSchema('proof/wdk-smoke.json'),
+  sepolia: sourceBindingSchema('artifacts/sepolia-golden-flow.json'),
+  tests: sourceBindingSchema('proof/test-run.json')
+}).strict()
+
 export const QvacEvidenceSchema = z.discriminatedUnion('status', [
   PendingClaimSchema,
   UnavailableClaimSchema,
@@ -161,7 +177,7 @@ export const PearsEvidenceSchema = z.discriminatedUnion('status', [
   FailedClaimSchema,
   z.object({
     status: z.literal('verified'),
-    sdkVersion: ExactVersionSchema,
+    hyperswarmVersion: ExactVersionSchema,
     peerCount: z.number().int().min(2),
     converged: z.literal(true),
     reportHash: HexHashSchema
@@ -461,6 +477,7 @@ export const ProofSummarySchema = z.object({
 const ProofManifestBaseSchema = z.object({
   schemaVersion: z.literal(1),
   generatedAt: DateTimeSchema,
+  sourceEvidence: SourceEvidenceSchema,
   publicCommit: PublicCommitSchema,
   dependencies: z.array(DependencyEvidenceSchema).max(PROOF_COLLECTION_LIMITS.dependencies),
   tests: TestEvidenceSchema,
@@ -625,11 +642,12 @@ function deriveProofSummary(manifest: ProofClaims): ProofSummary {
   }
   const liveCount = Object.values(liveProof).filter(Boolean).length
   const allReceiptsVerified = manifest.receipts.length > 0 && counts.verified === manifest.receipts.length
+  const hasSettlementReceipt = manifest.receipts.some(isVerifiedSettlementReceipt)
   const hasFailure = counts.failed > 0 || [manifest.qvac, manifest.pears, manifest.matchVault]
     .some((item) => item.status === 'failed')
 
   let status: ProofSummary['status']
-  if (liveCount === 3 && allReceiptsVerified) status = 'verified'
+  if (liveCount === 3 && allReceiptsVerified && hasSettlementReceipt) status = 'verified'
   else if (liveCount > 0 || counts.verified > 0) status = 'partial'
   else if (hasFailure) status = 'failed'
   else status = 'pending'
@@ -653,6 +671,16 @@ export const ProofManifestSchema = ProofManifestBaseSchema.superRefine((manifest
   addBasicClaimIssues(manifest, context)
   addManifestBindingIssues(manifest, context)
   validateUnsafePublicContent(manifest, context)
+  const generatedAt = new Date(manifest.generatedAt).getTime()
+  Object.entries(manifest.sourceEvidence).forEach(([name, evidence]) => {
+    if (new Date(evidence.verifiedAt).getTime() > generatedAt) {
+      context.addIssue({
+        code: 'custom',
+        path: ['sourceEvidence', name, 'verifiedAt'],
+        message: 'Source evidence cannot be newer than the generated manifest'
+      })
+    }
+  })
   const expected = deriveProofSummary(manifest)
   if (JSON.stringify(manifest.summary) !== JSON.stringify(expected)) {
     context.addIssue({

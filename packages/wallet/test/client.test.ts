@@ -586,3 +586,19 @@ describe('vault action encoding and WDK source guards', () => {
     expect(walletSource).toContain('transferMaxFee')
   })
 })
+
+describe('approval terms', () => {
+  it('derives the captain nonce and a bounded deadline from chain state', async () => {
+    const h = harness({ reads: { nonces: 7n } })
+    const subject = await wallet(h)
+
+    await expect(subject.readApprovalTerms('home')).resolves.toEqual({
+      nonce: 7n,
+      deadline: now + 1_800n
+    })
+    expect(h.reader.readContract).toHaveBeenCalledWith(expect.objectContaining({
+      functionName: 'nonces',
+      args: [A.home]
+    }))
+  })
+})

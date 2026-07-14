@@ -1,0 +1,38 @@
+{
+  "version": "v2",
+  "voice": "Matilda (Premium)",
+  "speakingRate": 172,
+  "workspaceFingerprint": "0xdfbc87e557cd88d55a3eaf40122b6f64a4b1228a3e28d8a6c84815954fd84a7c",
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "90cea6cd052f7dfb44fadb701e98fd00e231dca0890eb4d75c1489548f59d069"
+  },
+  "outputBindings": {
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "8f27efde7eafb5e80a4c942aacdfc29f2310eb76a210be630b1408f42e789356"
+  },
+  "cueCount": 17,
+  "measuredCueSeconds": [
+    9.096,
+    8.784,
+    9.411,
+    9.067,
+    7.426,
+    10.363,
+    9.607,
+    9.201,
+    12.072,
+    12.706,
+    9.352,
+    8.807,
+    7.645,
+    11.455,
+    10.015,
+    11.767,
+    3.49
+  ],
+  "measuredNarrationSeconds": 169.115,
+  "hardLimitSeconds": 180,
+  "withinHardLimit": true
+}

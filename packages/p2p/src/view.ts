@@ -27,6 +27,7 @@ export interface SerializedFixture extends Omit<Fixture, 'refereeFeeUnits'> {
 
 const WriterKeySchema = z.string().regex(/^[0-9a-f]{64}$/)
 const HashSchema = z.string().regex(/^[0-9a-f]{64}$/)
+const AckNonceSchema = z.string().regex(/^[0-9a-f]{32}$/)
 const SafeTextSchema = z.string().min(1).max(512)
 const SigningPublicKeySchema = z.string().regex(/^0x[0-9a-fA-F]{88}$/)
 const SerializedFixtureSchema = z.object({
@@ -53,7 +54,11 @@ export const AdmissionCommandSchema = z.object({
   writerKey: WriterKeySchema
 }).strict()
 export const EventCommandSchema = z.object({ kind: z.literal('event'), event: MatchEventSchema }).strict()
-export const AckCommandSchema = z.object({ kind: z.literal('ack'), convergenceHash: HashSchema }).strict()
+export const AckCommandSchema = z.object({
+  kind: z.literal('ack'),
+  convergenceHash: HashSchema,
+  nonce: AckNonceSchema
+}).strict()
 export const QuarantineCommandSchema = z.object({
   kind: z.literal('quarantine'),
   inputHash: HashSchema,
@@ -90,10 +95,13 @@ export interface AdmittedWriter {
   readonly writerKey: string
 }
 
-export interface PeerAcknowledgment {
-  readonly convergenceHash: string
-  readonly writerKey: string
-}
+export const PeerAcknowledgmentSchema = z.object({
+  convergenceHash: HashSchema,
+  writerKey: WriterKeySchema,
+  nonce: AckNonceSchema
+}).strict()
+
+export type PeerAcknowledgment = z.infer<typeof PeerAcknowledgmentSchema>
 
 export type MatchView = Hyperbee<unknown>
 
@@ -273,7 +281,8 @@ export async function applyRoomCommands(
     if (await admittedWriter(view, writerKey) !== null) {
       await view.put(`ack/${command.convergenceHash}/${writerKey}`, {
         convergenceHash: command.convergenceHash,
-        writerKey
+        writerKey,
+        nonce: command.nonce
       } satisfies PeerAcknowledgment)
     }
   }

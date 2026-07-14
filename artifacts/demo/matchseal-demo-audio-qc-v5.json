@@ -1,0 +1,74 @@
+{
+  "version": "v5",
+  "voice": "Matilda (Premium)",
+  "speakingRate": 172,
+  "workspaceFingerprint": "0xf4a907e564721f22f668731108a7cae91c602e9bea83c27f2c93ef6f984dc050",
+  "siteDistTree": {
+    "algorithm": "sha256",
+    "workspaceFingerprint": "0xf4a907e564721f22f668731108a7cae91c602e9bea83c27f2c93ef6f984dc050",
+    "files": [
+      {
+        "path": "assets/index-Bmfk7ouh.css",
+        "sha256": "e4477734b8cfcb083963f7e6d91ebe6e66e2c245cfe3d05a6195bce38a0b467d"
+      },
+      {
+        "path": "assets/index-CcJJMLp5.js",
+        "sha256": "d0e69b098050d9fb02205d9616a7684caa2b1069563282ccd81df3e7d9fa90b7"
+      },
+      {
+        "path": "index.html",
+        "sha256": "ca39d288dd68081b684fc0ed993ec3c85df958d4a6644b60d75526f873d3ba0a"
+      },
+      {
+        "path": "matchseal-console-v1.png",
+        "sha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018"
+      },
+      {
+        "path": "matchseal-football-context-v1.png",
+        "sha256": "c6ad1e0de83f96e2d922a9439b741d0d10aa7bc1aca00f13a17711ae7376d2fd"
+      },
+      {
+        "path": "matchseal-logo-transparent-v1.png",
+        "sha256": "033924649abb1d35017fce593a20d053bf146b060d012c5340dae86782b9c1ac"
+      },
+      {
+        "path": "proof.json",
+        "sha256": "b7b87e9a5d60c66d6d6f1ccdf5a8c16ef29afea23015b42612c180a66d47c804"
+      }
+    ],
+    "digest": "b1f6242f8a976a9d3d966da91b8fcf07cf9ea97870559af99c5f45ee36bc5299"
+  },
+  "inputBindings": {
+    "cues": "96c9ff84785b96231a9766d2c21c2fbd24dfa8798c52bc85883a1f254c7919ef",
+    "testProof": "c6f7f5af052bd84a284c512d954970a1972b0529d2755be121c47b5fa080c0ce",
+    "siteDistTree": "b1f6242f8a976a9d3d966da91b8fcf07cf9ea97870559af99c5f45ee36bc5299"
+  },
+  "outputBindings": {
+    "narration": "0a285da4c2fae12ff471180fa48830ee01a4326e21feb7f22545890914d5704c",
+    "subtitles": "3ba5ea5b5803a3275833e2b1849fea2311b7f0e3f7b528f715af40cfe6d9790e",
+    "timeline": "a79ea476353bff4ca305b822bba2dc9b7747a5787de3b56a5de47d0eb6d76fc2"
+  },
+  "cueCount": 17,
+  "measuredCueSeconds": [
+    9.096,
+    8.784,
+    9.411,
+    9.067,
+    7.426,
+    10.363,
+    9.607,
+    9.201,
+    12.072,
+    12.706,
+    9.352,
+    8.807,
+    7.645,
+    11.455,
+    10.015,
+    11.767,
+    3.49
+  ],
+  "measuredNarrationSeconds": 169.115,
+  "hardLimitSeconds": 180,
+  "withinHardLimit": true
+}

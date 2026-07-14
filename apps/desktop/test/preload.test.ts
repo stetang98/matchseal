@@ -221,6 +221,42 @@ describe('preload API', () => {
     vi.useRealTimers()
   })
 
+  it('restarts release recovery when a new callback arrives after the retry burst is exhausted', async () => {
+    vi.useFakeTimers()
+    let releases = 0
+    let subscriptions = 0
+    const bridge = {
+      invoke: vi.fn(async (channel: string) => {
+        if (channel === IPC_CHANNELS.subscribe) {
+          subscriptions += 1
+          return { ok: true, value: { subscriptionId: `subscription-${subscriptions}` } }
+        }
+        if (channel === IPC_CHANNELS.releaseSubscription) {
+          releases += 1
+          if (releases <= 4) throw new Error('release acknowledgement lost')
+          return { ok: true, value: { released: true } }
+        }
+        return { ok: true, value: null }
+      }),
+      on: vi.fn(),
+      removeListener: vi.fn()
+    }
+    const api = createPreloadApi(bridge)
+    const first = api.subscribe(vi.fn())
+    await Promise.resolve()
+    await Promise.resolve()
+    first()
+    await vi.runAllTimersAsync()
+    expect(releases).toBe(4)
+
+    api.subscribe(vi.fn())
+    await vi.runAllTimersAsync()
+
+    expect(releases).toBe(5)
+    expect(subscriptions).toBe(2)
+    vi.useRealTimers()
+  })
+
   it('drops malformed and sensitive event payloads before renderer delivery', () => {
     let listener: ((event: unknown, payload: unknown) => void) | undefined
     const api = createPreloadApi({

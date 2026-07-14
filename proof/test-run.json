@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "completedAt": "2026-07-14T00:35:35.003Z",
+  "command": "npm run test",
+  "sourceFingerprint": "0x5c05b5f847e0bf5d9d854df38741a5fd3712a6f0ba8ef8f055db372ebfe3f41c",
+  "success": true,
+  "passed": 814,
+  "failed": 0,
+  "skipped": 0,
+  "suites": [
+    {
+      "name": "core",
+      "testFiles": 59,
+      "passed": 632,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "name": "desktop",
+      "testFiles": 26,
+      "passed": 137,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "name": "evidence-site",
+      "testFiles": 11,
+      "passed": 45,
+      "failed": 0,
+      "skipped": 0
+    }
+  ]
+}

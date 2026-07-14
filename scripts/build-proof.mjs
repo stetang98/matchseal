@@ -5,6 +5,12 @@ import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 import lockfile from 'proper-lockfile'
 import { tsImport } from 'tsx/esm/api'
+import {
+  computeWorkspaceFingerprint,
+  deriveEvidenceClaims,
+  readEvidenceSources,
+  readLockedDependencyVersions
+} from './evidence-sources.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const scriptDir = path.dirname(scriptPath)
@@ -16,7 +22,7 @@ const minimumCaptureHeight = 360
 const maximumCaptureDimension = 8192
 const maximumDecodedBytes = 256 * 1024 * 1024
 const reviewedByIdentity = 'Ste Tang (@Stetang3438)'
-const captureSourceKind = 'running-app-playwright'
+const captureSourceKind = 'synthetic-renderer-fixture-playwright'
 const knownNonProductSiteImages = Object.freeze([
   Object.freeze({
     fileName: 'matchseal-football-context-v1.png',
@@ -340,12 +346,11 @@ async function writeAtomic(destination, content, tempPaths) {
   tempPaths.delete(tempPath)
 }
 
-function generatedModuleText(projected, digest, media) {
-  return `import type { EvidenceMediaConfig, SiteProofManifest } from './proof.js'
+function generatedModuleText(media) {
+  return `import proofManifestJson from '../public/proof.json'
+import type { EvidenceMediaConfig, SiteProofManifest } from './proof.js'
 
-export const generatedProofManifest = ${JSON.stringify(projected, null, 2)} as const satisfies SiteProofManifest
-
-export const generatedProofDigest = '${digest}'
+export const generatedProofManifest = proofManifestJson as SiteProofManifest
 
 export const generatedEvidenceMedia = ${JSON.stringify(media, null, 2)} as const satisfies EvidenceMediaConfig
 `
@@ -353,15 +358,45 @@ export const generatedEvidenceMedia = ${JSON.stringify(media, null, 2)} as const
 
 async function loadDefaultGeneration(rootDir) {
   const paths = generationPaths(rootDir)
-  const [sourceText, evidenceText] = await Promise.all([
+  const [sourceText, evidenceText, sources, workspaceFingerprint, lockedDependencies] = await Promise.all([
     readFile(paths.sourceManifestPath, 'utf8'),
-    readFile(paths.captureEvidencePath, 'utf8')
+    readFile(paths.captureEvidencePath, 'utf8'),
+    readEvidenceSources(rootDir),
+    computeWorkspaceFingerprint(rootDir),
+    readLockedDependencyVersions(rootDir)
   ])
-  const sourceJson = JSON.parse(sourceText)
+  const template = JSON.parse(sourceText)
   const evidenceRecord = JSON.parse(evidenceText)
-  const { exportPublicProof } = await tsImport('@matchseal/proof', import.meta.url)
+  const evidenceClaims = deriveEvidenceClaims(sources, workspaceFingerprint, lockedDependencies)
+  const generatedAt = new Date().toISOString()
+  const generatedAtMs = new Date(generatedAt).getTime()
+  if (evidenceClaims.verifiedAt.some((timestamp) => new Date(timestamp).getTime() > generatedAtMs)) {
+    throw new Error('Backing evidence cannot be newer than the generated proof')
+  }
+  const { exportPublicProof, summarizeProof } = await tsImport('@matchseal/proof', import.meta.url)
+  const claims = {
+    qvac: evidenceClaims.qvac,
+    pears: evidenceClaims.pears,
+    matchVault: evidenceClaims.matchVault,
+    receipts: evidenceClaims.receipts
+  }
+  const sourceJson = {
+    ...template,
+    schemaVersion: 1,
+    generatedAt,
+    sourceEvidence: evidenceClaims.sourceEvidence,
+    dependencies: evidenceClaims.dependencies,
+    tests: evidenceClaims.tests,
+    qvac: evidenceClaims.qvac,
+    pears: evidenceClaims.pears,
+    matchVault: evidenceClaims.matchVault,
+    receipts: evidenceClaims.receipts,
+    liveFixture: evidenceClaims.liveFixture,
+    summary: summarizeProof(claims)
+  }
   return {
     projected: exportPublicProof(sourceJson),
+    persistSourceManifest: true,
     media: {
       consoleCapture: await verifyConsoleCapture({
         capturePath: paths.consoleCapturePath,
@@ -393,23 +428,25 @@ export async function generateProofArtifacts({ rootDir = defaultRootDir, loadGen
   await mkdir(paths.generatedDir, { recursive: true })
   const release = await acquireGenerationLock(paths.lockTarget)
   try {
-    const { projected, media } = loadGeneration === undefined
+    const { projected, media, persistSourceManifest = false } = loadGeneration === undefined
       ? await loadDefaultGeneration(rootDir)
       : await loadGeneration()
     const proofText = `${JSON.stringify(projected, null, 2)}\n`
     const proofDigest = createHash('sha256').update(proofText).digest('hex')
-    const moduleText = generatedModuleText(projected, proofDigest, media)
+    const moduleText = generatedModuleText(media)
 
-    await writeAtomic(paths.outputPath, proofText, tempPaths)
     await writeAtomic(paths.generatedPath, moduleText, tempPaths)
+    if (persistSourceManifest) await writeAtomic(paths.sourceManifestPath, proofText, tempPaths)
+    await writeAtomic(paths.outputPath, proofText, tempPaths)
 
-    const [visibleProofText, visibleModuleText] = await Promise.all([
+    const [visibleProofText, visibleModuleText, visibleSourceText] = await Promise.all([
       readFile(paths.outputPath, 'utf8'),
-      readFile(paths.generatedPath, 'utf8')
+      readFile(paths.generatedPath, 'utf8'),
+      persistSourceManifest ? readFile(paths.sourceManifestPath, 'utf8') : Promise.resolve(proofText)
     ])
     const visibleDigest = createHash('sha256').update(visibleProofText).digest('hex')
-    if (visibleProofText !== proofText || visibleModuleText !== moduleText || visibleDigest !== proofDigest) {
-      throw new Error('Generated proof JSON and TypeScript module failed the final pair consistency check')
+    if (visibleProofText !== proofText || visibleSourceText !== proofText || visibleModuleText !== moduleText || visibleDigest !== proofDigest) {
+      throw new Error('Generated source, public proof JSON, and TypeScript adapter failed the final consistency check')
     }
 
     return {

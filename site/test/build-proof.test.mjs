@@ -89,7 +89,7 @@ function reviewedRecord(digest) {
         reviewedBy: 'Ste Tang (@Stetang3438)'
       },
       source: {
-        kind: 'running-app-playwright',
+        kind: 'synthetic-renderer-fixture-playwright',
         capturedAt: '2026-07-12T11:55:00.000Z'
       }
     }
@@ -211,8 +211,8 @@ describe('console capture provenance', () => {
   it.each([
     ['whitespace reviewer', (record) => { record.consoleCapture.review.reviewedBy = '   ' }, /reviewer.*Ste Tang/i],
     ['wrong reviewer', (record) => { record.consoleCapture.review.reviewedBy = 'Ste Tang' }, /reviewer.*Ste Tang/i],
-    ['whitespace source', (record) => { record.consoleCapture.source.kind = '   ' }, /source kind.*running-app-playwright/i],
-    ['wrong source', (record) => { record.consoleCapture.source.kind = 'running-app-capture' }, /source kind.*running-app-playwright/i],
+    ['whitespace source', (record) => { record.consoleCapture.source.kind = '   ' }, /source kind.*synthetic-renderer-fixture-playwright/i],
+    ['wrong source', (record) => { record.consoleCapture.source.kind = 'running-app-capture' }, /source kind.*synthetic-renderer-fixture-playwright/i],
     ['non-canonical review time', (record) => { record.consoleCapture.review.reviewedAt = ' 2026-07-12T12:00:00.000Z ' }, /review timestamp.*canonical ISO/i]
   ])('rejects %s metadata', async (_label, mutate, expectedError) => {
     const directory = await temporaryDirectory()
@@ -267,8 +267,10 @@ describe('proof pair generation', () => {
     const root = await temporaryDirectory()
     const publicDirectory = path.join(root, 'site', 'public')
     const sourceDirectory = path.join(root, 'site', 'src')
+    const proofDirectory = path.join(root, 'proof')
     await mkdir(publicDirectory, { recursive: true })
     await mkdir(sourceDirectory, { recursive: true })
+    await mkdir(proofDirectory, { recursive: true })
 
     let releaseFirst
     const firstPaused = new Promise((resolve) => { releaseFirst = resolve })
@@ -280,7 +282,11 @@ describe('proof pair generation', () => {
       loadGeneration: async () => {
         confirmFirstStarted()
         await firstPaused
-        return { projected: projectedProof(1), media: { consoleCapture: { status: 'pending' } } }
+        return {
+          projected: projectedProof(1),
+          persistSourceManifest: true,
+          media: { consoleCapture: { status: 'pending' } }
+        }
       }
     })
 
@@ -289,6 +295,7 @@ describe('proof pair generation', () => {
       rootDir: root,
       loadGeneration: async () => ({
         projected: projectedProof(2),
+        persistSourceManifest: true,
         media: { consoleCapture: { status: 'pending' } }
       })
     })
@@ -296,11 +303,13 @@ describe('proof pair generation', () => {
     await Promise.all([first, second])
 
     const publicText = await readFile(path.join(publicDirectory, 'proof.json'), 'utf8')
+    const sourceText = await readFile(path.join(proofDirectory, 'manifest.json'), 'utf8')
     const moduleText = await readFile(path.join(sourceDirectory, 'generated-proof.ts'), 'utf8')
     const publicProof = JSON.parse(publicText)
-    const digest = createHash('sha256').update(publicText).digest('hex')
-    expect(moduleText).toContain(`export const generatedProofDigest = '${digest}'`)
-    expect(moduleText).toContain(`\"generation\": ${publicProof.generation}`)
+    expect(moduleText).toContain("import proofManifestJson from '../public/proof.json'")
+    expect(moduleText).toContain('export const generatedProofManifest = proofManifestJson as SiteProofManifest')
+    expect(moduleText).not.toContain(`\"generation\": ${publicProof.generation}`)
+    expect(sourceText).toBe(publicText)
     expect([1, 2]).toContain(publicProof.generation)
   })
 })

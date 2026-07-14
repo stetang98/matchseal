@@ -3,10 +3,15 @@
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
-    "types": ["node", "vitest/globals", "electron-vite/node"]
+    "types": ["node", "vitest/globals", "electron-vite/node", "@testing-library/jest-dom"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx"
   },
   "include": [
     "src/**/*.ts",
+    "src/**/*.tsx",
+    "e2e/**/*.ts",
+    "e2e/**/*.tsx",
     "*.ts",
     "../../packages/wallet/src/**/*.ts",
     "../../packages/p2p/src/types.d.ts",
