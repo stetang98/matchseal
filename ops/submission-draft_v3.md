@@ -84,7 +84,7 @@ https://github.com/stetang98/matchseal
 
 ## Evidence Site
 
-PENDING_PUBLICATION
+https://stetang98.github.io/matchseal/
 
 ## Demo Video
 

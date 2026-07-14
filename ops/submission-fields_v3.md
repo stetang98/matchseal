@@ -17,7 +17,7 @@
 | Details Markdown | `ops/submission-draft_v3.md`, beginning at `## Details` |
 | Track selection | Pears, QVAC, Tether WDK |
 | Demo | Replace `PENDING_YOUTUBE_UNLISTED` after anonymous playback check |
-| Evidence site | Replace `PENDING_PUBLICATION` after Pages check |
+| Evidence site | https://stetang98.github.io/matchseal/ |
 | License | Apache-2.0 |
 
 ## Pre-Submit Checklist

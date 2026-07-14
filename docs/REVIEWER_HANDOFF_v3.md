@@ -8,7 +8,9 @@
 - Human team size: one
 - License: Apache-2.0
 - Public repository: https://github.com/stetang98/matchseal
-- Evidence site and demo URL: pending publication
+- Audited public commit: `1843fe36e6f1cfc8bd326b8e5f349637b1aa6e6e`
+- Evidence site: https://stetang98.github.io/matchseal/
+- Demo URL: pending YouTube Unlisted upload
 - Final local demo: `artifacts/demo/matchseal-demo-v5.mp4` (169.114 seconds; SHA-256 `7480977b0f75eb07123f8e4f8efc1d3d5b824104065024fcf830adeaa10d8514`)
 - Internal review record: `docs/reviews/CODE_REVIEW_REPORT_v1.md`
 

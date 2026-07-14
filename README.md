@@ -10,6 +10,8 @@ MatchSeal is an offline-first desktop console for grassroots football match reco
 
 Built for the [Tether Developers Cup](https://dorahacks.io/hackathon/tether-developers-cup/buidl), representing China. Licensed under Apache-2.0.
 
+Public evidence: [stetang98.github.io/matchseal](https://stetang98.github.io/matchseal/)
+
 ![Synthetic MatchSeal renderer-fixture capture](site/public/matchseal-console-v1.png)
 
 The screenshot is a synthetic renderer fixture from the Playwright application harness and is visibly labeled `DEMO DATA - NOT CHAIN PROOF`. It is not a packaged Electron capture or chain-execution proof. Real network evidence is published separately in `proof/manifest.json` and `artifacts/sepolia-golden-flow.json`.

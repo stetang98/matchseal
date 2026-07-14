@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-07-14T00:35:37.973Z",
+  "generatedAt": "2026-07-14T00:48:36.200Z",
   "sourceEvidence": {
     "qvac": {
       "path": "proof/qvac-smoke.json",
@@ -29,7 +29,8 @@
     }
   },
   "publicCommit": {
-    "status": "pending"
+    "status": "verified",
+    "sha": "1843fe36e6f1cfc8bd326b8e5f349637b1aa6e6e"
   },
   "dependencies": [
     {
@@ -253,7 +254,21 @@
       }
     ]
   },
-  "publicLinks": {},
+  "publicLinks": {
+    "repository": {
+      "status": "verified",
+      "url": "https://github.com/stetang98/matchseal",
+      "checkedAt": "2026-07-14T00:44:25.000Z"
+    },
+    "demoVideo": {
+      "status": "pending"
+    },
+    "evidenceSite": {
+      "status": "verified",
+      "url": "https://stetang98.github.io/matchseal/",
+      "checkedAt": "2026-07-14T00:44:25.000Z"
+    }
+  },
   "summary": {
     "status": "partial",
     "totalReceipts": 1,
