@@ -12,6 +12,8 @@ MatchSeal was created during the Tether Developers Cup. No pre-existing propriet
 
 Electron, React, Vite, TypeScript, Zod, Vitest, Playwright, viem, Foundry, OpenZeppelin Contracts, and their transitive dependencies are used under their respective licenses. Exact versions are pinned in `package-lock.json`, `contracts/dependencies.lock.json`, and the checked-in Foundry libraries.
 
+Demo narration is produced locally with `mlx-audio` 0.4.5 and `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit` at model revision `1c6c0ff58c43afa8df571facde2efa077efd85e2`. The locked Python 3.13.11 environment is recorded in `ops/tts/pyproject.toml` and `ops/tts/uv.lock`. This model is production tooling for the demo video, not a MatchSeal runtime dependency or a human team member.
+
 ## External Infrastructure
 
 - Public Sepolia RPC endpoints from PublicNode and dRPC are used for redundant read and receipt verification. They are not MatchSeal-operated services.

@@ -1,0 +1,159 @@
+{
+  "cues": [
+    {
+      "id": "problem",
+      "scene": "cover",
+      "speech": "Grassroots football still runs on notebooks and chat threads. Match Seal gives every official the same signed record, even when the connection is weak.",
+      "caption": "Grassroots football still runs on notebooks and chat threads.\nMatchSeal gives every official the same signed record.",
+      "startSeconds": 0.75,
+      "endSeconds": 8.99
+    },
+    {
+      "id": "disclosure",
+      "scene": "console-overview",
+      "speech": "This is the real React renderer using a deterministic demonstration fixture. The banner is explicit: demo data, not chain proof.",
+      "caption": "Real React renderer, deterministic fixture.\nDEMO DATA - NOT CHAIN PROOF.",
+      "startSeconds": 9.44,
+      "endSeconds": 17.52
+    },
+    {
+      "id": "operations",
+      "scene": "console-summary",
+      "speech": "The organizer sees the score, peer convergence, wallet readiness, captain approvals, and every command gate in one operational console.",
+      "caption": "Score, convergence, wallet readiness, approvals,\nand command gates in one operational console.",
+      "startSeconds": 17.97,
+      "endSeconds": 25.41
+    },
+    {
+      "id": "pears",
+      "scene": "console-timeline",
+      "speech": "Pears and Holepunch replace a central Match Seal server. Authorized peers append to an Auto-base log, while Hyperbee materializes a shared view.",
+      "caption": "Pears + Holepunch replace a central MatchSeal server.\nAutobase log; Hyperbee shared view.",
+      "startSeconds": 25.86,
+      "endSeconds": 33.62
+    },
+    {
+      "id": "offline-gate",
+      "scene": "console-offline",
+      "speech": "If a peer goes offline, local events remain visible, but financial commands lock until all peers converge again.",
+      "caption": "Offline events remain visible.\nFinancial commands lock until peers converge.",
+      "startSeconds": 34.07,
+      "endSeconds": 41.75
+    },
+    {
+      "id": "referee-events",
+      "scene": "console-referee",
+      "speech": "The referee records goals, cards, corrections, incidents, and full time. Access permissions and the chained event history are validated before acceptance.",
+      "caption": "Referee events pass access and chained-history checks\nbefore entering the canonical record.",
+      "startSeconds": 42.2,
+      "endSeconds": 52.6
+    },
+    {
+      "id": "qvac",
+      "scene": "console-qvac",
+      "speech": "For incidents, cue-vack runs a compact model locally and retrieves project-authored rule summaries. Its structured draft always requires human review.",
+      "caption": "QVAC drafts incidents locally from project rule cards.\nEvery draft requires human review.",
+      "startSeconds": 53.05,
+      "endSeconds": 62.57
+    },
+    {
+      "id": "report-approval",
+      "scene": "console-captain",
+      "speech": "At full time, the referee proposes one canonical report hash. Both captains accept that exact revision, or either captain can open a dispute.",
+      "caption": "Both captains approve the exact report revision,\nor either captain can open a dispute.",
+      "startSeconds": 63.02,
+      "endSeconds": 74.38
+    },
+    {
+      "id": "human-review",
+      "scene": "console-settlement-review",
+      "speech": "Before any financial action, Match Seal shows the network, vault, recipient, asset, amount, and maximum fee. Nothing broadcasts without human confirmation.",
+      "caption": "Network, vault, recipient, asset, amount, and max fee\nare shown before human confirmation.",
+      "startSeconds": 74.83,
+      "endSeconds": 86.51
+    },
+    {
+      "id": "wdk",
+      "scene": "evidence-technologies",
+      "speech": "Tether double-u dee kay is load-bearing. It derives self-custodial accounts, reads Sepolia, signs typed approvals, quotes transactions, and journals intent before broadcast.",
+      "caption": "Tether WDK owns derivation, Sepolia reads, signing,\ntransaction quotes, and pre-broadcast journaling.",
+      "startSeconds": 86.96,
+      "endSeconds": 98.24
+    },
+    {
+      "id": "sepolia-flow",
+      "scene": "evidence-receipts",
+      "speech": "The public Sepolia golden flow deployed MatchVault, funded one million demo units, proposed a report, and settled the fixed referee fee.",
+      "caption": "Public Sepolia flow: deploy, fund, propose, approve,\nand settle the fixed referee fee.",
+      "startSeconds": 98.69,
+      "endSeconds": 106.45
+    },
+    {
+      "id": "receipts",
+      "scene": "evidence-receipts-detail",
+      "speech": "A total of eight transactions succeeded and were checked through two distinct R P C hosts. The contract and settlement transaction remain open for inspection.",
+      "caption": "A total of 8 transactions succeeded across 2 RPC hosts.\nContract and settlement remain publicly inspectable.",
+      "startSeconds": 106.9,
+      "endSeconds": 120.26
+    },
+    {
+      "id": "test-token",
+      "scene": "evidence-limitations-token",
+      "speech": "The token is an open-mint test asset, not official U S D T. The script used encrypted local keystores and Foundry cast.",
+      "caption": "Open-mint test token, not official USDT.\nEncrypted local keystores; Foundry cast.",
+      "startSeconds": 120.71,
+      "endSeconds": 128.47
+    },
+    {
+      "id": "source-bindings",
+      "scene": "evidence-raw-proof",
+      "speech": "The evidence site derives cue-vack, Pears, double-u dee kay, Sepolia, and test claims from five digest-bound artifacts instead of hand-written status text.",
+      "caption": "QVAC, Pears, WDK, Sepolia, and test claims\ncome from 5 digest-bound artifacts.",
+      "startSeconds": 128.92,
+      "endSeconds": 139
+    },
+    {
+      "id": "honest-boundary",
+      "scene": "evidence-partial",
+      "speech": "Its overall status remains partial because the peer sample and earlier Sepolia run use different report hashes. Match Seal does not overstate report-bound settlement.",
+      "caption": "Status stays PARTIAL: P2P and Sepolia report hashes differ.\nNo report-bound settlement is overstated.",
+      "startSeconds": 139.45,
+      "endSeconds": 149.45
+    },
+    {
+      "id": "verification",
+      "scene": "evidence-tests",
+      "speech": "Judges can inspect more than seven hundred eighty application tests, forty-nine contract tests, raw proof J S O N, published limitations, and every transaction.",
+      "caption": "780+ application tests, 49 contract tests, raw proof,\npublished limitations, and public transactions.",
+      "startSeconds": 149.9,
+      "endSeconds": 160.38
+    },
+    {
+      "id": "close",
+      "scene": "outro",
+      "speech": "Match Seal. Sign the match. Settle the people.",
+      "caption": "MatchSeal\nSign the match. Settle the people.",
+      "startSeconds": 160.83,
+      "endSeconds": 164.99
+    }
+  ],
+  "durationSeconds": 165.89,
+  "tts": {
+    "provider": "mlx-qwen3",
+    "packageSpec": "mlx-audio==0.4.5",
+    "pythonVersion": "3.13.11",
+    "uvProject": "ops/tts",
+    "model": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
+    "modelRevision": "1c6c0ff58c43afa8df571facde2efa077efd85e2",
+    "voice": "Ryan",
+    "language": "English",
+    "instruction": "Warm, confident, conversational American English product narrator. Speak briskly at about 165 words per minute with varied sentence melody, subtle energy, and crisp technical terms. Never sound like an announcer.",
+    "temperature": 0.6,
+    "topP": 0.9,
+    "repetitionPenalty": 1.2,
+    "maxTokens": 220,
+    "seed": 4831,
+    "tempo": 1
+  },
+  "workspaceFingerprint": "0x4730dc89a90b2b22bb93c4e6166b71df5618d8b42e9d38ac0617d01d4ef8a8b4"
+}

@@ -1,0 +1,59 @@
+{
+  "version": "v11",
+  "output": "matchseal-demo-v11.mp4",
+  "sha256": "e4d3a0929c5baacf9136b86424a3570d2bbf0f0bfec20612893214ce4e11d2d0",
+  "workspaceFingerprint": "0x4730dc89a90b2b22bb93c4e6166b71df5618d8b42e9d38ac0617d01d4ef8a8b4",
+  "inputBindings": {
+    "cues": "2b06a1a76e14b4e124d3c36bdf53bd1ed28d6046f87df701dc38fa49d308ed06",
+    "testProof": "ab20d23bef23389099c606ca847f769260b367a4d33bb16208c2cb31d58bbbee",
+    "siteDistTree": "3ca5407d5919144acb0fa656303c2c4c7f50ca1e43c462d46a8b7fcd01b3c970",
+    "ttsSpec": "ef552b74dde13d0b03abc92c9c574116584dde3677be2884bd35dc005a8e0f55",
+    "ttsProject": "82a4bc2a15aa032f3d7cacc34a9561882bf7e853b361a383a78e0027496a95df",
+    "ttsLock": "37c603f71b982d6939f8ffdcef6f7c24df129cb7db41bfe17f05aefea52cf544",
+    "narration": "66adf0ff8b7ddedf7f688789dfb61a5ba83e64a6eea832af8961884950b9b592",
+    "subtitles": "f1c5a8b344db6d1d9ddd1115e13131d4d6570d73cf1af1a44f0cede5e7897866",
+    "timeline": "d399cb9ddf3c0beeaf1c5cd6695c5dc25c641ebf7fddc2276a3562a4abe3c0f1",
+    "audioQc": "67be5eb19ae1cbbd8215aaaa54402831abd24747ae15237e75350c14ec3abb9c",
+    "publicProof": "68e0c52116d83161b9a7d50f1f0ed21affdd5a8d232046cb8d2a0cf51c23f1a6",
+    "distProof": "68e0c52116d83161b9a7d50f1f0ed21affdd5a8d232046cb8d2a0cf51c23f1a6",
+    "distIndex": "04e9ada4185e613c2d785a9d0a28e365337ffab6117ce118a38956da0c374d53",
+    "consoleCapture": "40bb2e3d6101daccc07c465c3ae8a65e1b1851de35a830032f1ec58fd6a64ae7",
+    "cover": "c6ad1e0de83f96e2d922a9439b741d0d10aa7bc1aca00f13a17711ae7376d2fd",
+    "logo": "35864ff433c259779f58a273a662822b8fe885125c185364227b37f7b29b8fc6",
+    "capture": "86fcad1a9b1a06387c611970f5c15d18fd42fd31e9b6759bec7596d7584a10fe",
+    "captureQc": "f5fccb0ee9bac6bdaecb1e0cb3e3b3fac6dc1ec2caf838a6d9a6626920492f61"
+  },
+  "plannedDurationSeconds": 165.89,
+  "finalDurationSeconds": 165.9,
+  "sourceVideoDurationSeconds": 166.4,
+  "sourceAudioDurationSeconds": 165.89,
+  "checks": {
+    "withinThreeMinutes": true,
+    "durationMatchesTimeline": true,
+    "fullHd": true,
+    "h264": true,
+    "aac": true
+  },
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "h264",
+      "codec_type": "video",
+      "width": 1920,
+      "height": 1080,
+      "r_frame_rate": "30/1"
+    },
+    {
+      "index": 1,
+      "codec_name": "aac",
+      "codec_type": "audio",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0"
+    }
+  ],
+  "format": {
+    "duration": "165.900000",
+    "size": "15720582"
+  }
+}

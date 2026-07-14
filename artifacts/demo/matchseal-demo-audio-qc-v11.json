@@ -1,0 +1,200 @@
+{
+  "version": "v11",
+  "tts": {
+    "provider": "mlx-qwen3",
+    "packageSpec": "mlx-audio==0.4.5",
+    "pythonVersion": "3.13.11",
+    "uvProject": "ops/tts",
+    "model": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
+    "modelRevision": "1c6c0ff58c43afa8df571facde2efa077efd85e2",
+    "voice": "Ryan",
+    "language": "English",
+    "instruction": "Warm, confident, conversational American English product narrator. Speak briskly at about 165 words per minute with varied sentence melody, subtle energy, and crisp technical terms. Never sound like an announcer.",
+    "temperature": 0.6,
+    "topP": 0.9,
+    "repetitionPenalty": 1.2,
+    "maxTokens": 220,
+    "seed": 4831,
+    "tempo": 1
+  },
+  "workspaceFingerprint": "0x4730dc89a90b2b22bb93c4e6166b71df5618d8b42e9d38ac0617d01d4ef8a8b4",
+  "siteDistTree": {
+    "algorithm": "sha256",
+    "workspaceFingerprint": "0x4730dc89a90b2b22bb93c4e6166b71df5618d8b42e9d38ac0617d01d4ef8a8b4",
+    "files": [
+      {
+        "path": "assets/index-BE-p3P1X.js",
+        "sha256": "011232e48a8e4a9547a7eae31f591c5e59a8421cfa6fc7da086d5a5cdbf878e7"
+      },
+      {
+        "path": "assets/index-Bmfk7ouh.css",
+        "sha256": "e4477734b8cfcb083963f7e6d91ebe6e66e2c245cfe3d05a6195bce38a0b467d"
+      },
+      {
+        "path": "index.html",
+        "sha256": "04e9ada4185e613c2d785a9d0a28e365337ffab6117ce118a38956da0c374d53"
+      },
+      {
+        "path": "matchseal-console-v1.png",
+        "sha256": "6ff7fe981d0969c640f3b9532ac52d1a0a5abe22e2c5f917cb994465190be018"
+      },
+      {
+        "path": "matchseal-console-v2.png",
+        "sha256": "40bb2e3d6101daccc07c465c3ae8a65e1b1851de35a830032f1ec58fd6a64ae7"
+      },
+      {
+        "path": "matchseal-football-context-v1.png",
+        "sha256": "c6ad1e0de83f96e2d922a9439b741d0d10aa7bc1aca00f13a17711ae7376d2fd"
+      },
+      {
+        "path": "matchseal-logo-transparent-v1.png",
+        "sha256": "033924649abb1d35017fce593a20d053bf146b060d012c5340dae86782b9c1ac"
+      },
+      {
+        "path": "proof.json",
+        "sha256": "68e0c52116d83161b9a7d50f1f0ed21affdd5a8d232046cb8d2a0cf51c23f1a6"
+      }
+    ],
+    "digest": "3ca5407d5919144acb0fa656303c2c4c7f50ca1e43c462d46a8b7fcd01b3c970"
+  },
+  "inputBindings": {
+    "cues": "2b06a1a76e14b4e124d3c36bdf53bd1ed28d6046f87df701dc38fa49d308ed06",
+    "testProof": "ab20d23bef23389099c606ca847f769260b367a4d33bb16208c2cb31d58bbbee",
+    "siteDistTree": "3ca5407d5919144acb0fa656303c2c4c7f50ca1e43c462d46a8b7fcd01b3c970",
+    "ttsSpec": "ef552b74dde13d0b03abc92c9c574116584dde3677be2884bd35dc005a8e0f55",
+    "ttsProject": "82a4bc2a15aa032f3d7cacc34a9561882bf7e853b361a383a78e0027496a95df",
+    "ttsLock": "37c603f71b982d6939f8ffdcef6f7c24df129cb7db41bfe17f05aefea52cf544"
+  },
+  "outputBindings": {
+    "narration": "66adf0ff8b7ddedf7f688789dfb61a5ba83e64a6eea832af8961884950b9b592",
+    "subtitles": "f1c5a8b344db6d1d9ddd1115e13131d4d6570d73cf1af1a44f0cede5e7897866",
+    "timeline": "d399cb9ddf3c0beeaf1c5cd6695c5dc25c641ebf7fddc2276a3562a4abe3c0f1"
+  },
+  "cueCount": 17,
+  "generation": [
+    {
+      "id": "problem",
+      "outputFile": "01-problem.raw.wav",
+      "tokenCount": 103,
+      "durationSeconds": 8.24
+    },
+    {
+      "id": "disclosure",
+      "outputFile": "02-disclosure.raw.wav",
+      "tokenCount": 101,
+      "durationSeconds": 8.08
+    },
+    {
+      "id": "operations",
+      "outputFile": "03-operations.raw.wav",
+      "tokenCount": 93,
+      "durationSeconds": 7.44
+    },
+    {
+      "id": "pears",
+      "outputFile": "04-pears.raw.wav",
+      "tokenCount": 97,
+      "durationSeconds": 7.76
+    },
+    {
+      "id": "offline-gate",
+      "outputFile": "05-offline-gate.raw.wav",
+      "tokenCount": 96,
+      "durationSeconds": 7.68
+    },
+    {
+      "id": "referee-events",
+      "outputFile": "06-referee-events.raw.wav",
+      "tokenCount": 130,
+      "durationSeconds": 10.4
+    },
+    {
+      "id": "qvac",
+      "outputFile": "07-qvac.raw.wav",
+      "tokenCount": 119,
+      "durationSeconds": 9.52
+    },
+    {
+      "id": "report-approval",
+      "outputFile": "08-report-approval.raw.wav",
+      "tokenCount": 142,
+      "durationSeconds": 11.36
+    },
+    {
+      "id": "human-review",
+      "outputFile": "09-human-review.raw.wav",
+      "tokenCount": 146,
+      "durationSeconds": 11.68
+    },
+    {
+      "id": "wdk",
+      "outputFile": "10-wdk.raw.wav",
+      "tokenCount": 141,
+      "durationSeconds": 11.28
+    },
+    {
+      "id": "sepolia-flow",
+      "outputFile": "11-sepolia-flow.raw.wav",
+      "tokenCount": 97,
+      "durationSeconds": 7.76
+    },
+    {
+      "id": "receipts",
+      "outputFile": "12-receipts.raw.wav",
+      "tokenCount": 167,
+      "durationSeconds": 13.36
+    },
+    {
+      "id": "test-token",
+      "outputFile": "13-test-token.raw.wav",
+      "tokenCount": 97,
+      "durationSeconds": 7.76
+    },
+    {
+      "id": "source-bindings",
+      "outputFile": "14-source-bindings.raw.wav",
+      "tokenCount": 126,
+      "durationSeconds": 10.08
+    },
+    {
+      "id": "honest-boundary",
+      "outputFile": "15-honest-boundary.raw.wav",
+      "tokenCount": 125,
+      "durationSeconds": 10
+    },
+    {
+      "id": "verification",
+      "outputFile": "16-verification.raw.wav",
+      "tokenCount": 131,
+      "durationSeconds": 10.48
+    },
+    {
+      "id": "close",
+      "outputFile": "17-close.raw.wav",
+      "tokenCount": 52,
+      "durationSeconds": 4.16
+    }
+  ],
+  "measuredCueSeconds": [
+    8.24,
+    8.08,
+    7.44,
+    7.76,
+    7.68,
+    10.4,
+    9.52,
+    11.36,
+    11.68,
+    11.28,
+    7.76,
+    13.36,
+    7.76,
+    10.08,
+    10,
+    10.48,
+    4.16
+  ],
+  "measuredNarrationSeconds": 165.89,
+  "hardLimitSeconds": 180,
+  "withinHardLimit": true
+}

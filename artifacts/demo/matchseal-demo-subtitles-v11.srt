@@ -1,0 +1,84 @@
+1
+00:00:00,750 --> 00:00:08,990
+Grassroots football still runs on notebooks and chat threads.
+MatchSeal gives every official the same signed record.
+
+2
+00:00:09,440 --> 00:00:17,520
+Real React renderer, deterministic fixture.
+DEMO DATA - NOT CHAIN PROOF.
+
+3
+00:00:17,970 --> 00:00:25,410
+Score, convergence, wallet readiness, approvals,
+and command gates in one operational console.
+
+4
+00:00:25,860 --> 00:00:33,620
+Pears + Holepunch replace a central MatchSeal server.
+Autobase log; Hyperbee shared view.
+
+5
+00:00:34,070 --> 00:00:41,750
+Offline events remain visible.
+Financial commands lock until peers converge.
+
+6
+00:00:42,200 --> 00:00:52,600
+Referee events pass access and chained-history checks
+before entering the canonical record.
+
+7
+00:00:53,050 --> 00:01:02,570
+QVAC drafts incidents locally from project rule cards.
+Every draft requires human review.
+
+8
+00:01:03,020 --> 00:01:14,380
+Both captains approve the exact report revision,
+or either captain can open a dispute.
+
+9
+00:01:14,830 --> 00:01:26,510
+Network, vault, recipient, asset, amount, and max fee
+are shown before human confirmation.
+
+10
+00:01:26,960 --> 00:01:38,240
+Tether WDK owns derivation, Sepolia reads, signing,
+transaction quotes, and pre-broadcast journaling.
+
+11
+00:01:38,690 --> 00:01:46,450
+Public Sepolia flow: deploy, fund, propose, approve,
+and settle the fixed referee fee.
+
+12
+00:01:46,900 --> 00:02:00,260
+A total of 8 transactions succeeded across 2 RPC hosts.
+Contract and settlement remain publicly inspectable.
+
+13
+00:02:00,710 --> 00:02:08,470
+Open-mint test token, not official USDT.
+Encrypted local keystores; Foundry cast.
+
+14
+00:02:08,920 --> 00:02:19,000
+QVAC, Pears, WDK, Sepolia, and test claims
+come from 5 digest-bound artifacts.
+
+15
+00:02:19,450 --> 00:02:29,450
+Status stays PARTIAL: P2P and Sepolia report hashes differ.
+No report-bound settlement is overstated.
+
+16
+00:02:29,900 --> 00:02:40,380
+780+ application tests, 49 contract tests, raw proof,
+published limitations, and public transactions.
+
+17
+00:02:40,830 --> 00:02:44,990
+MatchSeal
+Sign the match. Settle the people.

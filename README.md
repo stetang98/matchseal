@@ -134,4 +134,10 @@ The P2P log is authoritative for match activity, MatchVault is authoritative for
 
 This project was created during the hackathon. It uses the third-party packages and generated visual assets listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The generated logo and contextual football image are never represented as product screenshots. The code-review tooling is not a human team member.
 
+Final demo production and review materials:
+
+- [Demo production guide v6](ops/demo-production-guide_v6.md)
+- [Reviewer handoff v4](docs/REVIEWER_HANDOFF_v4.md)
+- [DoraHacks submission draft v4](ops/submission-draft_v4.md)
+
 Entrant: Ste Tang · GitHub [stetang98](https://github.com/stetang98) · X [@Stetang3438](https://x.com/Stetang3438)
