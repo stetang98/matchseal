@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-07-14T14:01:34.625Z",
+  "generatedAt": "2026-07-14T14:10:03.742Z",
   "sourceEvidence": {
     "qvac": {
       "path": "proof/qvac-smoke.json",
-      "sha256": "0x0a1c824e025808690c62f941995182c8fe69d759637156085c2e5e5062f04833",
-      "verifiedAt": "2026-07-14T14:00:35.290Z"
+      "sha256": "0x5aa5eaf62a2a67f19fb2a6e1bef94c0e906065706555d048c4a4db6fc1873433",
+      "verifiedAt": "2026-07-14T14:09:04.607Z"
     },
     "pears": {
       "path": "proof/pears-convergence.json",
-      "sha256": "0x8af6eaa67b62ac05a5e3cf177effe01737127b2013bdb033e5f47fe612f9967e",
-      "verifiedAt": "2026-07-14T14:00:32.066Z"
+      "sha256": "0xd245054ed3956a9073036e846bbfe585393b18648f39584af2aabdba59ceabed",
+      "verifiedAt": "2026-07-14T14:09:00.479Z"
     },
     "wdk": {
       "path": "proof/wdk-smoke.json",
-      "sha256": "0xc8b2a04d599af9c8556e8a26b2c2e48d199118cc32cdfbb062e57bd6c1a08edc",
-      "verifiedAt": "2026-07-14T14:00:38.317Z"
+      "sha256": "0x947f2a16fac1c7b27e787f697178c9626f693bf51c005a558a5d97701ee31278",
+      "verifiedAt": "2026-07-14T14:09:08.187Z"
     },
     "sepolia": {
       "path": "artifacts/sepolia-golden-flow.json",
@@ -24,13 +24,13 @@
     },
     "tests": {
       "path": "proof/test-run.json",
-      "sha256": "0x166f03c9e7dc918298c61c31497efd33a4a3a33c337bdb8143fc7766c9c9ef29",
-      "verifiedAt": "2026-07-14T14:01:32.274Z"
+      "sha256": "0xab20d23bef23389099c606ca847f769260b367a4d33bb16208c2cb31d58bbbee",
+      "verifiedAt": "2026-07-14T14:10:01.268Z"
     }
   },
   "publicCommit": {
     "status": "verified",
-    "sha": "1843fe36e6f1cfc8bd326b8e5f349637b1aa6e6e"
+    "sha": "4eb4852c4cd9277f6669d32432a0d45838642df7"
   },
   "dependencies": [
     {
@@ -73,7 +73,7 @@
   "tests": {
     "status": "verified",
     "command": "npm run test",
-    "completedAt": "2026-07-14T14:01:32.274Z",
+    "completedAt": "2026-07-14T14:10:01.268Z",
     "passed": 840,
     "failed": 0,
     "skipped": 0
@@ -89,7 +89,7 @@
     "hyperswarmVersion": "4.17.0",
     "peerCount": 2,
     "converged": true,
-    "reportHash": "0xbe3c5245df4e8acfce3d7298d43bc30e95317d63f43a78414f824de1f4925a70"
+    "reportHash": "0x51fc1ea50364a36573b0c29b31cfc6c3aadbd3e609a8a26542b7d9c42159fe11"
   },
   "matchVault": {
     "status": "verified",
@@ -124,10 +124,10 @@
         "fixtureId": "fixture-p2p-verify",
         "homeTeamName": "Home",
         "awayTeamName": "Away",
-        "organizerPublicKey": "0x302a300506032b6570032100591751932ab2a8502af54e226dd278ea4965c31a578e2311e5a7e557c4e0e8d2",
-        "refereePublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
-        "homeCaptainPublicKey": "0x302a300506032b657003210005ec3a43be2f9cc9a88b0a765547d218f0ed0a28e3f43f7f692a1df722455238",
-        "awayCaptainPublicKey": "0x302a300506032b6570032100f3dea328a151037b397bfc2eea839c2dad1d8fa085b6459ed51a39673a4ba4b9",
+        "organizerPublicKey": "0x302a300506032b6570032100c0a1e9c10d6611828f87b49c0f8fe49d8334b3c63212e06d5dff44dc1ad5803a",
+        "refereePublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
+        "homeCaptainPublicKey": "0x302a300506032b6570032100e841c8b08404105ee77866b59cd3af42144e5f61ebf86cb928ff68bca58c24fa",
+        "awayCaptainPublicKey": "0x302a300506032b65700321004c576c14304907f500dcf5b8cb4bbbdc5e08adeba1d5261963f543c1b8997656",
         "refereeFeeUnits": "1"
       },
       "score": {
@@ -138,12 +138,12 @@
         {
           "eventId": "kickoff",
           "fixtureId": "fixture-p2p-verify",
-          "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+          "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
           "writerRole": "referee",
           "lamportTime": 1,
           "previousEventHash": null,
           "createdAt": "2026-07-12T00:01:00.000Z",
-          "signature": "_6N7nKOHQWCxhzZe5qiTIYH0Wa1PXPb8xrEq_Xmz2TAv4e_jhqqbuqYCgbhoEe7-P84Hp2UdqvqTzsQRRRZMAg",
+          "signature": "nG41gy4JJIohZO9XE1pG1axYPYaoBxY5wmyiyiu7xQZzklJd5tjg9AT87qrPXQUztzik-H5jsluxCSrXFUswBA",
           "eventType": "kickoff",
           "payload": {
             "minute": 0
@@ -152,12 +152,12 @@
         {
           "eventId": "goal",
           "fixtureId": "fixture-p2p-verify",
-          "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+          "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
           "writerRole": "referee",
           "lamportTime": 2,
-          "previousEventHash": "0xd7af56dcde87abf533fb62f5e6a66d3e1e95f754170b7b15581f3d94fa5cc37b",
+          "previousEventHash": "0xa1046bafa01f5611822d7bfcf1b9c8fdfc55df71eeeebce4231e12b7f54c4fd0",
           "createdAt": "2026-07-12T00:02:00.000Z",
-          "signature": "uUDA5Xkpn1-aGiauB2T_EOOZkQeqUmi995lBsbK6D-DmFjH3KbbJwlymAGkf9139s4-A4JU_ClyICcTL6_FyBA",
+          "signature": "pH9Gohfyf_gsyhUyVWlrbT9J9P4YaErmywWrrLk_URAIIePzyT1geXO5Z3tgVh6yTK5etODedEC9rpy6pqJzDw",
           "eventType": "goal",
           "payload": {
             "minute": 10,
@@ -168,12 +168,12 @@
         {
           "eventId": "full-time",
           "fixtureId": "fixture-p2p-verify",
-          "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+          "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
           "writerRole": "referee",
           "lamportTime": 3,
-          "previousEventHash": "0x341c28165d342d19aeac3987e320264423b4226b3417f0d051961f95db0dc310",
+          "previousEventHash": "0x4596818da55bf16c8e8b8a7055e7d859c40d7a4713f59db4e87a745accb87f8e",
           "createdAt": "2026-07-12T00:03:00.000Z",
-          "signature": "iYLvpGz1SPGr-07VaC0g6njUX4FEEYhPRPxOMkH6khuyC0lA2lMpPlVtUslH7TZjGeo2MXaGkYzAlfcc47H9Aw",
+          "signature": "Bx9QYYpyU3gzeJriLJ3OAOnobpTSCNvqCRr-LDz_0bZAu5yEkClylVP1CxefuU6GMSTeqYy2MhOUNVb5Z8r4Bg",
           "eventType": "fullTime",
           "payload": {
             "minute": 90
@@ -181,32 +181,32 @@
         }
       ]
     },
-    "reportHash": "0xbe3c5245df4e8acfce3d7298d43bc30e95317d63f43a78414f824de1f4925a70",
-    "convergenceHash": "692845bd9805cc32849ce8f2c4aa92fa7a8ea954e15c287dce6e79dd7d2f6e5a",
+    "reportHash": "0x51fc1ea50364a36573b0c29b31cfc6c3aadbd3e609a8a26542b7d9c42159fe11",
+    "convergenceHash": "a1c5cba4e308ee0b7e85e5c1d8fd2b8bb0e3ef847da28d10f0a26e70da976bc1",
     "acceptedEventEvidence": [
       {
         "eventId": "created",
         "fixtureId": "fixture-p2p-verify",
-        "writerPublicKey": "0x302a300506032b6570032100591751932ab2a8502af54e226dd278ea4965c31a578e2311e5a7e557c4e0e8d2",
+        "writerPublicKey": "0x302a300506032b6570032100c0a1e9c10d6611828f87b49c0f8fe49d8334b3c63212e06d5dff44dc1ad5803a",
         "writerRole": "organizer",
         "lamportTime": 0,
         "previousEventHash": null,
         "createdAt": "2026-07-12T00:00:00.000Z",
-        "signature": "DA_EOoG-jbsx9FAxCg2XP-zqJRLmyxbMh-TVsisPAIZp-g1r5NpDTyC-iGZ6y4i2YtFtHQPO1plnL5HviQhuAw",
+        "signature": "u_vHIXnTrCD78gjbRwgIh826OPnxWC-ttXzGiCWlKxid9aIHRta3lcy-AiXydrcNBMCBUWYK_eveDOkbdbq6BQ",
         "eventType": "fixtureCreated",
         "payload": {
-          "configurationHash": "0x379f52c543f5e459725be15495d24ffafe1b597e582b6c2428d7a6dc0f579b4a"
+          "configurationHash": "0xf316e30ebd6c330cfbea6b2d8116da53e7181a73c787febf2d605899c8b383ff"
         }
       },
       {
         "eventId": "kickoff",
         "fixtureId": "fixture-p2p-verify",
-        "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+        "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
         "writerRole": "referee",
         "lamportTime": 1,
         "previousEventHash": null,
         "createdAt": "2026-07-12T00:01:00.000Z",
-        "signature": "_6N7nKOHQWCxhzZe5qiTIYH0Wa1PXPb8xrEq_Xmz2TAv4e_jhqqbuqYCgbhoEe7-P84Hp2UdqvqTzsQRRRZMAg",
+        "signature": "nG41gy4JJIohZO9XE1pG1axYPYaoBxY5wmyiyiu7xQZzklJd5tjg9AT87qrPXQUztzik-H5jsluxCSrXFUswBA",
         "eventType": "kickoff",
         "payload": {
           "minute": 0
@@ -215,12 +215,12 @@
       {
         "eventId": "goal",
         "fixtureId": "fixture-p2p-verify",
-        "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+        "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
         "writerRole": "referee",
         "lamportTime": 2,
-        "previousEventHash": "0xd7af56dcde87abf533fb62f5e6a66d3e1e95f754170b7b15581f3d94fa5cc37b",
+        "previousEventHash": "0xa1046bafa01f5611822d7bfcf1b9c8fdfc55df71eeeebce4231e12b7f54c4fd0",
         "createdAt": "2026-07-12T00:02:00.000Z",
-        "signature": "uUDA5Xkpn1-aGiauB2T_EOOZkQeqUmi995lBsbK6D-DmFjH3KbbJwlymAGkf9139s4-A4JU_ClyICcTL6_FyBA",
+        "signature": "pH9Gohfyf_gsyhUyVWlrbT9J9P4YaErmywWrrLk_URAIIePzyT1geXO5Z3tgVh6yTK5etODedEC9rpy6pqJzDw",
         "eventType": "goal",
         "payload": {
           "minute": 10,
@@ -231,12 +231,12 @@
       {
         "eventId": "full-time",
         "fixtureId": "fixture-p2p-verify",
-        "writerPublicKey": "0x302a300506032b65700321005473dac1a65d992602fe308d7f3e295b3c4ad320cc835bb8933d486870ba5172",
+        "writerPublicKey": "0x302a300506032b65700321009f8402345a76dbd81cc3512055e774618c3ae47f49d8e57b5eb0c0c777072759",
         "writerRole": "referee",
         "lamportTime": 3,
-        "previousEventHash": "0x341c28165d342d19aeac3987e320264423b4226b3417f0d051961f95db0dc310",
+        "previousEventHash": "0x4596818da55bf16c8e8b8a7055e7d859c40d7a4713f59db4e87a745accb87f8e",
         "createdAt": "2026-07-12T00:03:00.000Z",
-        "signature": "iYLvpGz1SPGr-07VaC0g6njUX4FEEYhPRPxOMkH6khuyC0lA2lMpPlVtUslH7TZjGeo2MXaGkYzAlfcc47H9Aw",
+        "signature": "Bx9QYYpyU3gzeJriLJ3OAOnobpTSCNvqCRr-LDz_0bZAu5yEkClylVP1CxefuU6GMSTeqYy2MhOUNVb5Z8r4Bg",
         "eventType": "fullTime",
         "payload": {
           "minute": 90
@@ -245,12 +245,12 @@
     ],
     "peerAcknowledgments": [
       {
-        "writerKey": "749abb808c08af34c2b74a94c5b7cd1bca2e5682d218b2f232034e4142b3ae4e",
-        "convergenceHash": "692845bd9805cc32849ce8f2c4aa92fa7a8ea954e15c287dce6e79dd7d2f6e5a"
+        "writerKey": "7730a488285c7a028fce14c202911596b3608e0d34b7544be9c4a569706a25c5",
+        "convergenceHash": "a1c5cba4e308ee0b7e85e5c1d8fd2b8bb0e3ef847da28d10f0a26e70da976bc1"
       },
       {
-        "writerKey": "c57dd3e82957cbf0236d84bdc45f03577fa782a1b5699087736947839e74c588",
-        "convergenceHash": "692845bd9805cc32849ce8f2c4aa92fa7a8ea954e15c287dce6e79dd7d2f6e5a"
+        "writerKey": "8c03382a4b5387c6686c1da7400ade346360001537293139afd635c701c41577",
+        "convergenceHash": "a1c5cba4e308ee0b7e85e5c1d8fd2b8bb0e3ef847da28d10f0a26e70da976bc1"
       }
     ]
   },

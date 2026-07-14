@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "verifiedAt": "2026-07-14T14:00:35.290Z",
+  "verifiedAt": "2026-07-14T14:09:04.607Z",
   "sdkVersion": "0.14.1",
   "modelConstant": "QWEN3_600M_INST_Q4",
   "timingMs": {
-    "load": 611.87,
-    "completion": 1113.64
+    "load": 838.4,
+    "completion": 1718.55
   },
   "outputSha256": "f64fd6246832631d7118f87e039ad45c79e67b3d83745ce89a1c35e6f5fe9c3d",
   "schemaValid": true,

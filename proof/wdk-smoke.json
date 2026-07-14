@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "verifiedAt": "2026-07-14T14:00:38.317Z",
+  "verifiedAt": "2026-07-14T14:09:08.187Z",
   "packages": {
     "wdk": "1.0.0-beta.14",
     "evm": "1.0.0-beta.15",
@@ -11,8 +11,8 @@
     "id": 11155111
   },
   "endpointHost": "ethereum-sepolia-rpc.publicnode.com",
-  "addressHash": "737b70430f3f3965e974191c50f2be221977fc6807c529b0db3b6192b451b93e",
-  "shortAddress": "0x0532...bd45",
+  "addressHash": "481228ea9d52b45bf0b0bab9f26e3dcb2515374a905495abc0c9ab3dd0d5b5ae",
+  "shortAddress": "0x0380...3B2D",
   "balanceRead": true,
   "quoteStatus": "quoted",
   "typedDataVerified": true,
